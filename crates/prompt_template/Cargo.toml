@@ -1,0 +1,12 @@
+[package]
+name = "prompt_template"
+description = "Template parser and evaluator for PromptDbg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+prompt_ir = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

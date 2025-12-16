@@ -1,0 +1,179 @@
+//! Provider configuration and auto-detection for PromptDbg.
+//!
+//! This crate handles:
+//! - Loading configuration from multiple sources (files, env, annotations)
+//! - Auto-detecting providers from environment variables
+//! - Resolving and validating the final configuration
+
+use std::env;
+use std::path::Path;
+
+use prompt_ir::{AnalysisConfig, ProviderConfig, ProviderKind};
+use thiserror::Error;
+
+#[derive(Error, Debug)]
+pub enum ConfigError {
+    #[error("No provider configured and none auto-detected from environment")]
+    NoProvider,
+
+    #[error("Missing required field: {field}")]
+    MissingField { field: &'static str },
+
+    #[error("Invalid configuration value for {field}: {value}")]
+    InvalidValue { field: &'static str, value: String },
+
+    #[error("Failed to read config file: {0}")]
+    FileError(#[from] std::io::Error),
+
+    #[error("Failed to parse config file: {0}")]
+    ParseError(String),
+
+    #[error("API key not found in environment: {0}")]
+    ApiKeyNotFound(String),
+}
+
+/// Auto-detection configuration for providers.
+struct AutoDetect {
+    env_var: &'static str,
+    provider: ProviderKind,
+    default_model: &'static str,
+}
+
+const AUTO_DETECT_ORDER: &[AutoDetect] = &[
+    AutoDetect {
+        env_var: "OPENAI_API_KEY",
+        provider: ProviderKind::OpenAI,
+        default_model: "gpt-4",
+    },
+    AutoDetect {
+        env_var: "ANTHROPIC_API_KEY",
+        provider: ProviderKind::Anthropic,
+        default_model: "claude-sonnet-4-20250514",
+    },
+];
+
+/// Attempt to auto-detect a provider from environment variables.
+pub fn auto_detect_provider() -> Option<ProviderConfig> {
+    for detect in AUTO_DETECT_ORDER {
+        if env::var(detect.env_var).is_ok() {
+            return Some(ProviderConfig {
+                provider: detect.provider,
+                model: detect.default_model.to_string(),
+                endpoint: None,
+                api_key: None,
+                api_key_env: Some(detect.env_var.to_string()),
+                timeout_ms: 30000,
+            });
+        }
+    }
+    None
+}
+
+/// Resolve the API key from config (literal or environment variable).
+pub fn resolve_api_key(config: &ProviderConfig) -> Result<String, ConfigError> {
+    if let Some(key) = &config.api_key {
+        return Ok(key.clone());
+    }
+
+    if let Some(env_var) = &config.api_key_env {
+        return env::var(env_var).map_err(|_| ConfigError::ApiKeyNotFound(env_var.clone()));
+    }
+
+    Err(ConfigError::MissingField { field: "api_key" })
+}
+
+/// Workspace configuration file structure.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct WorkspaceConfig {
+    pub provider: Option<ProviderConfig>,
+    pub analysis: Option<AnalysisConfig>,
+}
+
+/// Load workspace configuration from a TOML file.
+pub fn load_workspace_config(path: &Path) -> Result<WorkspaceConfig, ConfigError> {
+    let content = std::fs::read_to_string(path)?;
+    toml::from_str(&content).map_err(|e| ConfigError::ParseError(e.to_string()))
+}
+
+/// Resolve the final provider configuration.
+///
+/// Resolution order:
+/// 1. Explicit config (if provided)
+/// 2. Workspace config file
+/// 3. Auto-detection from environment
+pub fn resolve_config(
+    explicit: Option<ProviderConfig>,
+    workspace_path: Option<&Path>,
+) -> Result<ProviderConfig, ConfigError> {
+    // 1. Use explicit config if provided
+    if let Some(config) = explicit {
+        return Ok(config);
+    }
+
+    // 2. Try workspace config
+    if let Some(path) = workspace_path {
+        if path.exists() {
+            let workspace = load_workspace_config(path)?;
+            if let Some(config) = workspace.provider {
+                return Ok(config);
+            }
+        }
+    }
+
+    // 3. Auto-detect from environment
+    auto_detect_provider().ok_or(ConfigError::NoProvider)
+}
+
+/// Resolve the analysis configuration.
+///
+/// Falls back to provider config if not explicitly configured.
+pub fn resolve_analysis_config(
+    provider_config: &ProviderConfig,
+    explicit: Option<AnalysisConfig>,
+    workspace_path: Option<&Path>,
+) -> AnalysisConfig {
+    // 1. Use explicit config if provided
+    if let Some(config) = explicit {
+        return config;
+    }
+
+    // 2. Try workspace config
+    if let Some(path) = workspace_path {
+        if path.exists() {
+            if let Ok(workspace) = load_workspace_config(path) {
+                if let Some(config) = workspace.analysis {
+                    return config;
+                }
+            }
+        }
+    }
+
+    // 3. Derive from provider config
+    AnalysisConfig::from(provider_config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_auto_detect_with_env() {
+        // This test depends on environment - skip if no key set
+        if env::var("OPENAI_API_KEY").is_ok() {
+            let config = auto_detect_provider();
+            assert!(config.is_some());
+            let config = config.unwrap();
+            assert_eq!(config.provider, ProviderKind::OpenAI);
+        }
+    }
+
+    #[test]
+    fn test_resolve_api_key_literal() {
+        let config = ProviderConfig {
+            api_key: Some("test-key".to_string()),
+            ..Default::default()
+        };
+        let key = resolve_api_key(&config).unwrap();
+        assert_eq!(key, "test-key");
+    }
+}
