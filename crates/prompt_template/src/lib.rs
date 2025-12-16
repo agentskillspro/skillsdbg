@@ -76,7 +76,7 @@ pub fn render(template: &str, context: &Value) -> Result<RenderResult, TemplateE
     let mut output = String::new();
     let mut variables_used = Vec::new();
     let mut branches_taken = Vec::new();
-    let mut warnings = Vec::new();
+    let warnings: Vec<String> = Vec::new();
 
     let lines: Vec<&str> = template.lines().collect();
     let mut i = 0;
@@ -410,7 +410,7 @@ You are friendly.
         assert_eq!(annotations[0].id, "RULE:GREETING");
         assert_eq!(
             annotations[0].attributes.get("category"),
-            Some(&"category=style".to_string())
+            Some(&"style".to_string())
         );
     }
 

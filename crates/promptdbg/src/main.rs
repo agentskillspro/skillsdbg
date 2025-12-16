@@ -5,6 +5,8 @@
 //!   promptdbg debug <file.prompt.rtpl>         Debug a prompt file
 //!   promptdbg analyze <file.prompt.rtpl>       Generate IR and lint
 //!   promptdbg render <file.prompt.rtpl>        Render template only
+//!   promptdbg lsp                              Start Language Server
+//!   promptdbg dap                              Start Debug Adapter
 
 use std::path::PathBuf;
 
@@ -82,6 +84,12 @@ enum Commands {
 
     /// Show detected provider configuration
     Config,
+
+    /// Start the Language Server Protocol server
+    Lsp,
+
+    /// Start the Debug Adapter Protocol server
+    Dap,
 }
 
 #[tokio::main]
@@ -111,6 +119,12 @@ async fn main() -> Result<()> {
         }
         Commands::Config => {
             show_config()
+        }
+        Commands::Lsp => {
+            run_lsp().await
+        }
+        Commands::Dap => {
+            run_dap().await
         }
     }
 }
@@ -292,4 +306,14 @@ fn load_context(json_str: Option<String>, file: Option<PathBuf>) -> Result<Value
     }
 
     Ok(Value::Object(Default::default()))
+}
+
+async fn run_lsp() -> Result<()> {
+    prompt_lsp::run_server().await;
+    Ok(())
+}
+
+async fn run_dap() -> Result<()> {
+    prompt_dap::run_server().await;
+    Ok(())
 }

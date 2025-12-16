@@ -1,0 +1,84 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Prompt",
+  "scopeName": "source.prompt",
+  "patterns": [
+    { "include": "#annotations" },
+    { "include": "#control-blocks" },
+    { "include": "#variable-interpolation" },
+    { "include": "#comments" }
+  ],
+  "repository": {
+    "annotations": {
+      "patterns": [
+        {
+          "name": "comment.line.annotation.prompt",
+          "match": "^\\s*//\\s*@(rule|condition|breakpoint|provider)\\s+([A-Z_:]+)(.*)$",
+          "captures": {
+            "1": { "name": "keyword.control.annotation.prompt" },
+            "2": { "name": "entity.name.tag.annotation.prompt" },
+            "3": { "name": "comment.line.annotation.prompt" }
+          }
+        }
+      ]
+    },
+    "control-blocks": {
+      "patterns": [
+        {
+          "name": "meta.control-block.prompt",
+          "begin": "\\{%",
+          "end": "%\\}",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.tag.begin.prompt" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.tag.end.prompt" }
+          },
+          "patterns": [
+            {
+              "name": "keyword.control.prompt",
+              "match": "\\b(if|else|endif|for|endfor|in)\\b"
+            },
+            {
+              "name": "variable.other.prompt",
+              "match": "\\b[a-zA-Z_][a-zA-Z0-9_]*\\b"
+            }
+          ]
+        }
+      ]
+    },
+    "variable-interpolation": {
+      "patterns": [
+        {
+          "name": "meta.interpolation.prompt",
+          "begin": "\\{\\{",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.interpolation.begin.prompt" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.interpolation.end.prompt" }
+          },
+          "patterns": [
+            {
+              "name": "variable.other.interpolation.prompt",
+              "match": "[a-zA-Z_][a-zA-Z0-9_\\.]*"
+            },
+            {
+              "name": "keyword.operator.pipe.prompt",
+              "match": "\\|"
+            }
+          ]
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.prompt",
+          "match": "//(?!\\s*@).*$"
+        }
+      ]
+    }
+  }
+}

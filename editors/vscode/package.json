@@ -1,0 +1,187 @@
+{
+  "name": "promptdbg",
+  "displayName": "PromptDbg",
+  "description": "Debug your LLM prompts - syntax highlighting, debugging, and analysis",
+  "version": "0.1.0",
+  "publisher": "promptdbg",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/example/promptdbg"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Debuggers",
+    "Linters"
+  ],
+  "keywords": [
+    "llm",
+    "prompt",
+    "debugging",
+    "ai",
+    "templates"
+  ],
+  "activationEvents": [
+    "onLanguage:prompt",
+    "onDebugResolve:promptdbg",
+    "workspaceContains:**/*.prompt.rtpl"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "prompt",
+        "aliases": ["Prompt", "prompt"],
+        "extensions": [".prompt.rtpl", ".prompt"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "prompt",
+        "scopeName": "source.prompt",
+        "path": "./syntaxes/prompt.tmLanguage.json"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "promptdbg",
+        "label": "PromptDbg",
+        "program": "./out/debugAdapter.js",
+        "runtime": "node",
+        "languages": ["prompt"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to the prompt file to debug",
+                "default": "${file}"
+              },
+              "context": {
+                "type": "object",
+                "description": "JSON context for template variables",
+                "default": {}
+              },
+              "contextFile": {
+                "type": "string",
+                "description": "Path to a JSON file with context variables"
+              },
+              "templateOnly": {
+                "type": "boolean",
+                "description": "Run in template-only mode (no LLM call)",
+                "default": false
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop on entry",
+                "default": true
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "promptdbg",
+            "request": "launch",
+            "name": "Debug Prompt",
+            "program": "${file}",
+            "stopOnEntry": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "PromptDbg: Launch",
+            "description": "Debug a prompt file",
+            "body": {
+              "type": "promptdbg",
+              "request": "launch",
+              "name": "Debug Prompt",
+              "program": "^\"\\${file}\"",
+              "stopOnEntry": true
+            }
+          },
+          {
+            "label": "PromptDbg: Template Only",
+            "description": "Debug template without LLM call",
+            "body": {
+              "type": "promptdbg",
+              "request": "launch",
+              "name": "Debug Template",
+              "program": "^\"\\${file}\"",
+              "templateOnly": true
+            }
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "promptdbg.debug",
+        "title": "Debug Prompt",
+        "category": "PromptDbg"
+      },
+      {
+        "command": "promptdbg.runTests",
+        "title": "Run Tests",
+        "category": "PromptDbg"
+      },
+      {
+        "command": "promptdbg.analyze",
+        "title": "Analyze Prompt",
+        "category": "PromptDbg"
+      },
+      {
+        "command": "promptdbg.render",
+        "title": "Render Template",
+        "category": "PromptDbg"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "when": "resourceLangId == prompt",
+          "command": "promptdbg.debug",
+          "group": "promptdbg"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "PromptDbg",
+      "properties": {
+        "promptdbg.serverPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the PromptDbg LSP server binary (leave empty to use bundled)"
+        },
+        "promptdbg.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Trace LSP communication"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts",
+    "test": "node ./out/test/runTest.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.0"
+  }
+}

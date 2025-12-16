@@ -5,7 +5,6 @@
 //! - LLM provider communication
 //! - Trace collection and breakpoint handling
 
-use async_trait::async_trait;
 use prompt_ir::{PromptIR, PromptTrace, ProviderConfig, TraceStep, TraceStepKind};
 use prompt_template::RenderResult;
 use serde_json::Value;

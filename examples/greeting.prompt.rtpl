@@ -1,0 +1,25 @@
+// @rule RULE:GREETING
+// Greet the user appropriately based on formality
+
+{% if formal %}
+// @condition COND:FORMAL
+Dear {{ name }},
+
+I hope this message finds you well. I am writing to {{ purpose }}.
+{% else %}
+// @condition COND:INFORMAL
+Hey {{ name }}!
+
+Just wanted to {{ purpose }}.
+{% endif %}
+
+// @rule RULE:CLOSING
+{% if formal %}
+Best regards,
+{{ sender }}
+{% else %}
+Cheers,
+{{ sender }}
+{% endif %}
+
+// @breakpoint BP:END
