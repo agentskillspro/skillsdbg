@@ -31,16 +31,19 @@ PromptDbg exposes a rich set of editor integrations via LSP extensions and a Deb
 - `prompt/startDebug` – Convenience method for clients that do not implement the full DAP; accepts prompt URI, provider overrides, template context, and test input.
 
 ## Debug Adapter configuration
-Debug sessions use standard VS Code-style configurations:
+
+**Zero-config:** Just press F5. PromptDbg auto-detects providers from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.).
+
+For custom configurations, use standard VS Code-style launch configs:
 ```jsonc
 {
   "type": "promptdbg",
   "request": "launch",
   "name": "Debug Prompt",
   "program": "${file}",
+  // All fields below are OPTIONAL - auto-detected if omitted
   "provider": "openai",
-  "model": "gpt-4.1",
-  "endpoint": "https://api.openai.com/v1/chat/completions",
+  "model": "gpt-4",
   "envApiKey": "OPENAI_API_KEY",
   "input": "User test message here...",
   "templateContext": {
@@ -49,7 +52,8 @@ Debug sessions use standard VS Code-style configurations:
   }
 }
 ```
-Mandatory fields: `program` (prompt file) and a resolvable provider/model (either inline or via config files). Optional fields include endpoint overrides, environment variable names for API keys, and arbitrary JSON template context.
+
+**Minimal config:** Only `program` is required. Provider/model auto-detected from environment.
 
 ## Breakpoint handling
 1. Client sets breakpoints by line/column via `setBreakpoints`.
@@ -74,3 +78,10 @@ Mandatory fields: `program` (prompt file) and a resolvable provider/model (eithe
 - Stale IR → server requests that the client save or re-open the file to refresh; debug launch is aborted rather than running with mismatched ranges.
 - Template evaluation failure → server returns diagnostics and a DAP `terminated` event without contacting the provider.
 - Provider or network errors → server includes HTTP status, response body (when safe), and hints for retries while preserving the collected trace up to the failure point.
+
+## See also
+
+- [Getting Started](getting-started.md) – Quick setup and first debug session
+- [Architecture Guide](architecture.md) – How LSP and DAP fit in the system
+- [Data Models](data-models.md) – `PromptIR` and `PromptTrace` definitions
+- [Provider Configuration](providers.md) – Provider setup and auto-detection
