@@ -1,0 +1,18 @@
+// @rule RULE:TODO_LIST
+// Generate a todo list for the user
+
+Hello {{ user.name }},
+
+Here are your tasks for today:
+
+{% for task in tasks %}
+// @breakpoint BP:TASK
+- {{ task.title }} {% if task.priority == "high" %}[URGENT]{% endif %}
+{% endfor %}
+
+{% if tasks.length == 0 %}
+No tasks for today! Enjoy your free time.
+{% endif %}
+
+Best,
+{{ assistant }}

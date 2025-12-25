@@ -9,6 +9,7 @@ members = [
     "crates/prompt_lsp",
     "crates/prompt_dap",
     "crates/promptdbg",
+    "crates/prompt_tests",
 ]
 
 [workspace.package]
@@ -55,3 +56,4 @@ prompt_slm = { path = "crates/prompt_slm" }
 prompt_runtime = { path = "crates/prompt_runtime" }
 prompt_lsp = { path = "crates/prompt_lsp" }
 prompt_dap = { path = "crates/prompt_dap" }
+prompt_tests = { path = "crates/prompt_tests" }

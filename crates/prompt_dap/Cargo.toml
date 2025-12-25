@@ -9,6 +9,7 @@ license.workspace = true
 prompt_ir = { workspace = true }
 prompt_config = { workspace = true }
 prompt_runtime = { workspace = true }
+prompt_template = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

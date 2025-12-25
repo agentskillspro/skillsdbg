@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use prompt_ir::{TraceStep, TraceStepKind};
+use prompt_runtime::BreakpointLocation;
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
-use tracing::{debug, error};
+use tracing::{debug, error, info};
 
 use crate::protocol::*;
 use crate::{Breakpoint, DebugSession, ExecutionState, Scope, Source, StackFrame, Thread};
@@ -234,15 +235,34 @@ impl DebugServer {
             }
 
             "variables" => {
-                let session = self.session.read().await;
-                let variables = session.get_variables();
-                responses.push(
-                    serde_json::to_value(Response::success(
-                        request,
-                        Some(json!({ "variables": variables })),
-                    ))
-                    .unwrap(),
-                );
+                if let Some(args) = &request.arguments {
+                    let vars_ref = args.get("variablesReference")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let session = self.session.read().await;
+                    let variables = if vars_ref > 0 {
+                        session.get_variables_for_scope(vars_ref)
+                    } else {
+                        session.get_variables()
+                    };
+                    responses.push(
+                        serde_json::to_value(Response::success(
+                            request,
+                            Some(json!({ "variables": variables })),
+                        ))
+                        .unwrap(),
+                    );
+                } else {
+                    let session = self.session.read().await;
+                    let variables = session.get_variables();
+                    responses.push(
+                        serde_json::to_value(Response::success(
+                            request,
+                            Some(json!({ "variables": variables })),
+                        ))
+                        .unwrap(),
+                    );
+                }
             }
 
             "continue" => {
@@ -376,24 +396,71 @@ impl DebugServer {
         let mut session = self.session.write().await;
         session.source_path = Some(path);
         session.source_content = Some(content.clone());
-        session.source_lines = source_lines;
-        session.context = context;
+        session.source_lines = source_lines.clone();
+        session.context = context.clone();
         session.template_only = args.template_only;
+        session.stop_on_entry = args.stop_on_entry;
         session.state = ExecutionState::NotStarted;
 
-        // Generate initial trace steps based on source lines
-        let trace_steps: Vec<TraceStep> = session.source_lines.iter().enumerate()
-            .filter_map(|(i, line)| {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    Some(TraceStep::new(i as u32, TraceStepKind::Execution)
-                        .with_explanation(format!("Line {}: {}", i + 1, trimmed)))
-                } else {
-                    None
+        // Try to render template immediately
+        match prompt_template::render(&content, &context) {
+            Ok(render_result) => {
+                info!("Template rendered successfully: {} chars", render_result.output.len());
+
+                // Generate trace steps from render result
+                let mut trace_steps = Vec::new();
+
+                // Initial step
+                trace_steps.push(
+                    TraceStep::new(0, TraceStepKind::Plan)
+                        .with_explanation("Starting template evaluation")
+                );
+
+                // Add step for each branch
+                for (i, branch) in render_result.branches_taken.iter().enumerate() {
+                    trace_steps.push(
+                        TraceStep::new((i + 1) as u32, TraceStepKind::Execution)
+                            .with_explanation(format!(
+                                "Branch '{}': {} → {}",
+                                branch.condition,
+                                branch.evaluated_value.as_deref().unwrap_or("?"),
+                                branch.branch_executed
+                            ))
+                    );
                 }
-            })
-            .collect();
-        session.trace = trace_steps;
+
+                // Add step for each loop
+                for loop_info in render_result.loop_iterations.iter() {
+                    trace_steps.push(
+                        TraceStep::new((trace_steps.len()) as u32, TraceStepKind::Execution)
+                            .with_explanation(format!(
+                                "Loop 'for {} in {}': {} iterations",
+                                loop_info.variable,
+                                loop_info.collection,
+                                loop_info.iteration_count
+                            ))
+                    );
+                }
+
+                // Final step with rendered output
+                trace_steps.push(
+                    TraceStep::new((trace_steps.len()) as u32, TraceStepKind::Summary)
+                        .with_explanation("Template rendered successfully")
+                        .with_partial_answer(&render_result.output)
+                );
+
+                session.trace = trace_steps;
+                session.render_result = Some(render_result);
+            }
+            Err(e) => {
+                error!("Template render failed: {}", e);
+                // Create error trace
+                session.trace = vec![
+                    TraceStep::new(0, TraceStepKind::Plan)
+                        .with_explanation(format!("Template error: {}", e))
+                ];
+            }
+        }
 
         Ok(())
     }
@@ -405,12 +472,29 @@ impl DebugServer {
 
         let mut result = Vec::new();
         for (i, bp) in args.breakpoints.iter().enumerate() {
-            session.breakpoints.push(bp.line);
+            // Create breakpoint location with optional condition
+            let location = BreakpointLocation {
+                line: bp.line,
+                condition: bp.condition.clone(),
+                node_id: None, // Could be populated from IR later
+            };
+            session.breakpoints.push(location);
+
+            // Verify breakpoint is on a valid line
+            let verified = bp.line > 0 && bp.line <= session.source_lines.len() as u32;
+            let message = if !verified {
+                Some(format!("Line {} is outside source range", bp.line))
+            } else if bp.condition.is_some() {
+                Some(format!("Conditional: {}", bp.condition.as_ref().unwrap()))
+            } else {
+                None
+            };
+
             result.push(Breakpoint {
                 id: Some(i as i64 + 1),
-                verified: true,
+                verified,
                 line: Some(bp.line),
-                message: None,
+                message,
             });
         }
 
@@ -475,12 +559,26 @@ impl DebugServer {
         while session.current_step < session.trace.len() {
             let line = session.current_line();
 
-            if session.has_breakpoint(line) {
+            // Check conditional breakpoints
+            if session.check_breakpoint(line) {
                 session.state = ExecutionState::Paused {
                     line,
                     reason: "breakpoint".to_string(),
                 };
-                return Some(Event::stopped("breakpoint", 1, Some("Hit breakpoint")));
+
+                // Get breakpoint info for description
+                let bp_info = session.breakpoints.iter()
+                    .find(|bp| bp.line == line)
+                    .map(|bp| {
+                        if let Some(cond) = &bp.condition {
+                            format!("Hit conditional breakpoint: {}", cond)
+                        } else {
+                            "Hit breakpoint".to_string()
+                        }
+                    })
+                    .unwrap_or_else(|| "Hit breakpoint".to_string());
+
+                return Some(Event::stopped("breakpoint", 1, Some(&bp_info)));
             }
 
             session.current_step += 1;
@@ -490,6 +588,13 @@ impl DebugServer {
         session.state = ExecutionState::Stopped {
             reason: "completed".to_string(),
         };
+
+        // Send output event with rendered result if available
+        if let Some(render) = &session.render_result {
+            // Could emit an output event here for the debug console
+            debug!("Execution completed. Output: {} chars", render.output.len());
+        }
+
         Some(Event::terminated())
     }
 }

@@ -78,12 +78,53 @@ PromptDbg caches data at multiple levels to keep the editing experience responsi
 
 | Cache | Key | TTL | Invalidation |
 |-------|-----|-----|--------------|
-| IR cache | `(uri, version)` | Session | Document change |
+| IR cache | Content hash (SHA-256) | Configurable (default 1h) | Content change, LRU eviction |
 | Lint results | `(uri, version)` | Session | Document change |
-| Provider responses | `(prompt_hash, model)` | 5 min | Manual or config change |
+| Provider responses | `(prompt_hash, provider, model)` | Configurable (default 5m) | Manual, config change, LRU eviction |
 | SLM connection | Singleton | Persistent | Daemon restart |
 
 The IR cache is the most critical—every LSP feature (symbols, diagnostics, code lenses) reads from it. Cache misses trigger synchronous SLM calls, so the daemon pre-warms the cache on `textDocument/didOpen`.
+
+### Content-addressed caching
+
+The `cache` module implements content-addressed caching with LRU eviction:
+
+```rust
+pub struct Cache {
+    config: CacheConfig,
+    ir_cache: RwLock<HashMap<u64, CachedIR>>,
+    response_cache: RwLock<HashMap<u64, CachedResponse>>,
+}
+```
+
+Key features:
+- **Content hashing** – Cache keys are derived from content hashes, not URIs, enabling cross-file deduplication
+- **LRU eviction** – Automatic eviction when cache exceeds `max_ir_entries` or `max_response_entries`
+- **TTL-based expiry** – Entries expire after configurable duration
+- **Disk persistence** – Optional persistence for response cache across daemon restarts
+- **Replay support** – Cached responses enable deterministic replay during debugging
+
+## Telemetry and metrics
+
+The `telemetry` module collects runtime metrics for observability:
+
+```rust
+pub struct MetricsCollector {
+    template_metrics: RwLock<TemplateMetrics>,
+    provider_metrics: RwLock<ProviderMetrics>,
+    lint_metrics: RwLock<LintMetrics>,
+    breakpoint_metrics: RwLock<BreakpointMetrics>,
+    counters: MetricsCounters,
+}
+```
+
+Tracked metrics include:
+- **Template metrics** – Render count, success rate, average render time
+- **Provider metrics** – Request count, success rate, average latency, error breakdown
+- **Lint metrics** – Total diagnostics, breakdown by severity, common diagnostic codes
+- **Breakpoint metrics** – Hit count, breakpoints per session, most-hit breakpoints
+
+Metrics are exposed via `promptdbg metrics` for CLI access and can be exported to external observability systems.
 
 ## Error handling
 
@@ -118,13 +159,16 @@ pub enum PromptDbgError {
 
 ## Modules
 - **prompt_template** – Parses and evaluates templated prompt files. Supports interpolation (`{{ expr }}`), logic blocks (`{% if ... %}`), loops, and includes. Emits precise errors with ranges for diagnostics.
-- **prompt_slm** – Client library for the SLM powering IR generation, linting, breakpoint suggestions, and automated test generation. Guarantees deterministic node IDs and records engine metadata (version, confidence).
-- **prompt_ir** – Shared serde-friendly definitions for IR nodes, diagnostics, test cases, and traces.
-- **prompt_runtime** – Executes prompts against configured providers. Responsibilities include template evaluation, IR attachment, breakpoint handling, stepping controls, and trace aggregation.
+- **prompt_slm** – Client library for the SLM powering IR generation, linting, breakpoint suggestions, lint autofixes, and automated test generation. Guarantees deterministic node IDs and records engine metadata (version, confidence).
+- **prompt_ir** – Shared serde-friendly definitions for IR nodes, diagnostics, test cases, traces, and autofix types.
+- **prompt_runtime** – Executes prompts against configured providers. Responsibilities include template evaluation, IR attachment, breakpoint handling, stepping controls, trace aggregation, caching, and telemetry collection.
+  - **cache** – Content-addressed IR and response caching with LRU eviction, TTL expiry, and optional disk persistence.
+  - **telemetry** – Metrics collection for template rendering, provider requests, lint diagnostics, and breakpoint usage.
 - **prompt_lsp** – Language Server implementation that wires document events to the SLM, publishes diagnostics, serves semantic information, and bridges to debugging capabilities.
 - **prompt_dap** – Debug Adapter (or custom LSP request handlers) exposing `launch`, `setBreakpoints`, `continue`, `next`, and `evaluate` semantics tailored for prompts.
 - **prompt_config** – Library that merges configuration sources (launch configs, file annotations, workspace files, editor settings, environment variables) into a `ProviderConfig`. Supports zero-config via auto-detection of API keys.
-- **prompt_tests** – CLI utilities and regression suites for IR generation, linting, and runtime behavior.
+- **prompt_tests** – Regression test suites covering IR stability, runtime traces, template rendering, and provider adapter behavior.
+- **promptdbg** – CLI binary exposing commands for running, debugging, analyzing, testing, and fixing prompts.
 
 ## Provider abstraction
 

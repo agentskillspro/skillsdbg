@@ -1,0 +1,20 @@
+{
+  "user": {
+    "name": "Alice",
+    "is_premium": true
+  },
+  "topic": "code",
+  "request": "Help me write a function to sort an array",
+  "context": {
+    "previous_messages": [
+      {
+        "role": "user",
+        "content": "I'm learning about sorting algorithms"
+      },
+      {
+        "role": "assistant",
+        "content": "Great! Sorting is a fundamental concept in computer science."
+      }
+    ]
+  }
+}

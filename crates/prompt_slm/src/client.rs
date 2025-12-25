@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tracing::{debug, error};
 
 use crate::prompts;
-use crate::{AnalysisError, AnalysisProvider, AnalysisResult};
+use crate::{AnalysisError, AnalysisProvider, AnalysisResult, SuggestedFix};
 
 /// Client for LLM-powered analysis.
 pub struct AnalysisClient {
@@ -229,5 +229,29 @@ impl AnalysisProvider for AnalysisClient {
 
         let parsed: TestResponse = self.parse_json_response(&response)?;
         Ok(parsed.tests)
+    }
+
+    async fn suggest_fixes(
+        &self,
+        content: &str,
+        diagnostics: &[PromptDiagnostic],
+    ) -> AnalysisResult<Vec<SuggestedFix>> {
+        if diagnostics.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let diagnostics_json = serde_json::to_string(diagnostics)
+            .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
+
+        let prompt = prompts::suggest_fixes_prompt(content, &diagnostics_json);
+        let response = self.complete(&prompt).await?;
+
+        #[derive(serde::Deserialize)]
+        struct FixResponse {
+            fixes: Vec<SuggestedFix>,
+        }
+
+        let parsed: FixResponse = self.parse_json_response(&response)?;
+        Ok(parsed.fixes)
     }
 }

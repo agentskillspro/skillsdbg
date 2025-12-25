@@ -39,6 +39,34 @@ pub enum AnalysisError {
 /// Result type for analysis operations.
 pub type AnalysisResult<T> = Result<T, AnalysisError>;
 
+/// A suggested fix for a diagnostic.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SuggestedFix {
+    /// Description of the fix
+    pub title: String,
+    /// The diagnostic this fixes
+    pub diagnostic_code: String,
+    /// Text edits to apply
+    pub edits: Vec<TextEdit>,
+    /// Whether this fix is preferred (should be auto-applied)
+    pub is_preferred: bool,
+}
+
+/// A text edit operation.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TextEdit {
+    /// Start line (0-indexed)
+    pub start_line: u32,
+    /// Start column (0-indexed)
+    pub start_col: u32,
+    /// End line (0-indexed)
+    pub end_line: u32,
+    /// End column (0-indexed)
+    pub end_col: u32,
+    /// New text to insert
+    pub new_text: String,
+}
+
 /// Trait for analysis providers.
 #[async_trait]
 pub trait AnalysisProvider: Send + Sync {
@@ -62,4 +90,11 @@ pub trait AnalysisProvider: Send + Sync {
         ir: &PromptIR,
         target_node_id: &str,
     ) -> AnalysisResult<Vec<GeneratedTestCase>>;
+
+    /// Generate suggested fixes for diagnostics.
+    async fn suggest_fixes(
+        &self,
+        content: &str,
+        diagnostics: &[PromptDiagnostic],
+    ) -> AnalysisResult<Vec<SuggestedFix>>;
 }

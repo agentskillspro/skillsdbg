@@ -74,23 +74,23 @@ impl ProviderClient for OpenAIClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| RuntimeError::ConnectionError(e.to_string()))?;
+            .map_err(|e| RuntimeError::connection_error(e.to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(RuntimeError::ProviderError(format!("HTTP {}: {}", status, body)));
+            return Err(RuntimeError::provider_error(format!("HTTP {}: {}", status, body)));
         }
 
         let json: Value = response
             .json()
             .await
-            .map_err(|e| RuntimeError::ProviderError(e.to_string()))?;
+            .map_err(|e| RuntimeError::provider_error(e.to_string()))?;
 
         json["choices"][0]["message"]["content"]
             .as_str()
             .map(|s| s.to_string())
-            .ok_or_else(|| RuntimeError::ProviderError("Invalid response format".to_string()))
+            .ok_or_else(|| RuntimeError::provider_error("Invalid response format"))
     }
 }
 
@@ -139,23 +139,23 @@ impl ProviderClient for AnthropicClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| RuntimeError::ConnectionError(e.to_string()))?;
+            .map_err(|e| RuntimeError::connection_error(e.to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(RuntimeError::ProviderError(format!("HTTP {}: {}", status, body)));
+            return Err(RuntimeError::provider_error(format!("HTTP {}: {}", status, body)));
         }
 
         let json: Value = response
             .json()
             .await
-            .map_err(|e| RuntimeError::ProviderError(e.to_string()))?;
+            .map_err(|e| RuntimeError::provider_error(e.to_string()))?;
 
         json["content"][0]["text"]
             .as_str()
             .map(|s| s.to_string())
-            .ok_or_else(|| RuntimeError::ProviderError("Invalid response format".to_string()))
+            .ok_or_else(|| RuntimeError::provider_error("Invalid response format"))
     }
 }
 
@@ -206,23 +206,23 @@ impl ProviderClient for CustomHttpClient {
         let response = request
             .send()
             .await
-            .map_err(|e| RuntimeError::ConnectionError(e.to_string()))?;
+            .map_err(|e| RuntimeError::connection_error(e.to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(RuntimeError::ProviderError(format!("HTTP {}: {}", status, body)));
+            return Err(RuntimeError::provider_error(format!("HTTP {}: {}", status, body)));
         }
 
         let json: Value = response
             .json()
             .await
-            .map_err(|e| RuntimeError::ProviderError(e.to_string()))?;
+            .map_err(|e| RuntimeError::provider_error(e.to_string()))?;
 
         json["choices"][0]["message"]["content"]
             .as_str()
             .map(|s| s.to_string())
-            .ok_or_else(|| RuntimeError::ProviderError("Invalid response format".to_string()))
+            .ok_or_else(|| RuntimeError::provider_error("Invalid response format"))
     }
 }
 
@@ -261,4 +261,182 @@ fn resolve_api_key(config: &ProviderConfig) -> RuntimeResult<String> {
     }
 
     Err(RuntimeError::ConfigError("No API key configured".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn openai_config() -> ProviderConfig {
+        ProviderConfig {
+            provider: ProviderKind::OpenAI,
+            model: "gpt-4".to_string(),
+            endpoint: None,
+            api_key: Some("test-key".to_string()),
+            api_key_env: None,
+            timeout_ms: 30000,
+        }
+    }
+
+    fn anthropic_config() -> ProviderConfig {
+        ProviderConfig {
+            provider: ProviderKind::Anthropic,
+            model: "claude-sonnet-4-20250514".to_string(),
+            endpoint: None,
+            api_key: Some("test-key".to_string()),
+            api_key_env: None,
+            timeout_ms: 60000,
+        }
+    }
+
+    fn custom_http_config() -> ProviderConfig {
+        ProviderConfig {
+            provider: ProviderKind::CustomHttp,
+            model: "custom-model".to_string(),
+            endpoint: Some("http://localhost:8080/v1/chat/completions".to_string()),
+            api_key: Some("test-key".to_string()),
+            api_key_env: None,
+            timeout_ms: 30000,
+        }
+    }
+
+    fn local_config() -> ProviderConfig {
+        ProviderConfig {
+            provider: ProviderKind::Local,
+            model: "llama3.1".to_string(),
+            endpoint: None,
+            api_key: None,
+            api_key_env: None,
+            timeout_ms: 120000,
+        }
+    }
+
+    #[test]
+    fn test_openai_client_creation() {
+        let config = openai_config();
+        let client = OpenAIClient::new(&config);
+        assert!(client.is_ok());
+
+        let client = client.unwrap();
+        assert_eq!(client.model, "gpt-4");
+        assert_eq!(client.endpoint, "https://api.openai.com/v1/chat/completions");
+    }
+
+    #[test]
+    fn test_anthropic_client_creation() {
+        let config = anthropic_config();
+        let client = AnthropicClient::new(&config);
+        assert!(client.is_ok());
+
+        let client = client.unwrap();
+        assert_eq!(client.model, "claude-sonnet-4-20250514");
+        assert_eq!(client.endpoint, "https://api.anthropic.com/v1/messages");
+    }
+
+    #[test]
+    fn test_custom_http_client_creation() {
+        let config = custom_http_config();
+        let client = CustomHttpClient::new(&config);
+        assert!(client.is_ok());
+
+        let client = client.unwrap();
+        assert_eq!(client.model, "custom-model");
+        assert_eq!(client.endpoint, "http://localhost:8080/v1/chat/completions");
+    }
+
+    #[test]
+    fn test_custom_http_requires_endpoint() {
+        let mut config = custom_http_config();
+        config.endpoint = None;
+
+        let client = CustomHttpClient::new(&config);
+        assert!(client.is_err());
+    }
+
+    #[test]
+    fn test_local_client_default_endpoint() {
+        let config = local_config();
+        let client = LocalClient::new(&config);
+        assert!(client.is_ok());
+    }
+
+    #[test]
+    fn test_create_client_openai() {
+        let config = openai_config();
+        let client = create_client(&config);
+        assert!(client.is_ok());
+    }
+
+    #[test]
+    fn test_create_client_anthropic() {
+        let config = anthropic_config();
+        let client = create_client(&config);
+        assert!(client.is_ok());
+    }
+
+    #[test]
+    fn test_create_client_custom_http() {
+        let config = custom_http_config();
+        let client = create_client(&config);
+        assert!(client.is_ok());
+    }
+
+    #[test]
+    fn test_create_client_local() {
+        let config = local_config();
+        let client = create_client(&config);
+        assert!(client.is_ok());
+    }
+
+    #[test]
+    fn test_resolve_api_key_literal() {
+        let config = openai_config();
+        let key = resolve_api_key(&config);
+        assert!(key.is_ok());
+        assert_eq!(key.unwrap(), "test-key");
+    }
+
+    #[test]
+    fn test_resolve_api_key_missing() {
+        let config = ProviderConfig {
+            provider: ProviderKind::OpenAI,
+            model: "gpt-4".to_string(),
+            endpoint: None,
+            api_key: None,
+            api_key_env: None,
+            timeout_ms: 30000,
+        };
+
+        let key = resolve_api_key(&config);
+        assert!(key.is_err());
+    }
+
+    #[test]
+    fn test_resolve_api_key_from_env() {
+        std::env::set_var("TEST_API_KEY_12345", "env-key-value");
+
+        let config = ProviderConfig {
+            provider: ProviderKind::OpenAI,
+            model: "gpt-4".to_string(),
+            endpoint: None,
+            api_key: None,
+            api_key_env: Some("TEST_API_KEY_12345".to_string()),
+            timeout_ms: 30000,
+        };
+
+        let key = resolve_api_key(&config);
+        assert!(key.is_ok());
+        assert_eq!(key.unwrap(), "env-key-value");
+
+        std::env::remove_var("TEST_API_KEY_12345");
+    }
+
+    #[test]
+    fn test_custom_endpoint_override() {
+        let mut config = openai_config();
+        config.endpoint = Some("https://custom.openai.azure.com/v1/chat/completions".to_string());
+
+        let client = OpenAIClient::new(&config).unwrap();
+        assert_eq!(client.endpoint, "https://custom.openai.azure.com/v1/chat/completions");
+    }
 }

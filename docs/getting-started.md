@@ -166,6 +166,47 @@ When a breakpoint hits:
 - The **Variables** panel shows current state
 - Use **Continue** (F5) or **Step** (F10) to proceed
 
+## CLI commands
+
+PromptDbg includes a full CLI for running prompts without VS Code:
+
+```bash
+# Run a prompt with LLM
+promptdbg run hello.prompt.rtpl
+
+# Debug with breakpoints
+promptdbg debug hello.prompt.rtpl
+
+# Analyze and lint
+promptdbg analyze hello.prompt.rtpl
+
+# Render template only (no LLM)
+promptdbg render hello.prompt.rtpl
+
+# Generate test cases
+promptdbg test hello.prompt.rtpl --node RULE:GREETING
+
+# Suggest breakpoint locations
+promptdbg breakpoints hello.prompt.rtpl
+
+# Preview lint fixes
+promptdbg fix hello.prompt.rtpl
+
+# Apply lint fixes automatically
+promptdbg fix hello.prompt.rtpl --apply
+
+# Show detected provider config
+promptdbg config
+
+# Start Language Server
+promptdbg lsp
+
+# Start Debug Adapter
+promptdbg dap
+```
+
+All commands support `--format json` for machine-readable output.
+
 ## Next steps
 
 - Read the [Architecture Guide](architecture.md) for system internals

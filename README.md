@@ -80,18 +80,35 @@ See [Getting Started](docs/getting-started.md) for the full walkthrough.
 
 These stages can be debugged independently: template-only mode halts after step 1, while full mode runs all stages.
 
+## CLI Commands
+
+```bash
+promptdbg run <file>          # Run a prompt file with LLM
+promptdbg debug <file>        # Debug a prompt (with breakpoints)
+promptdbg analyze <file>      # Generate IR and lint
+promptdbg render <file>       # Render template only (no LLM)
+promptdbg test <file>         # Generate test cases for rules
+promptdbg breakpoints <file>  # Suggest breakpoint locations
+promptdbg fix <file>          # Preview/apply lint fixes
+promptdbg config              # Show detected provider config
+promptdbg lsp                 # Start Language Server
+promptdbg dap                 # Start Debug Adapter
+```
+
 ## Crate and project layout
 ```
 crates/
   prompt_ir/         // Shared IR structs and serde helpers
   prompt_template/   // Rust-style templating parser and evaluator
   prompt_slm/        // LLM-powered analysis (IR generation, linting, tests)
-  prompt_runtime/    // LLM execution and trace instrumentation
-  prompt_lsp/        // Language server (tower-lsp or lsp-server)
-  prompt_dap/        // Debug Adapter / LSP custom methods
+  prompt_runtime/    // LLM execution, trace instrumentation, caching, telemetry
+  prompt_lsp/        // Language server (tower-lsp)
+  prompt_dap/        // Debug Adapter Protocol implementation
   prompt_config/     // Provider and workspace configuration handling
-  prompt_tests/      // CLI tools and regression tests
-vscode-promptdbg/    // VS Code extension talking LSP + DAP
+  prompt_tests/      // Integration and regression tests
+  promptdbg/         // CLI binary
+templates/           // Sample configuration and prompt files
+.github/workflows/   // CI/CD pipelines
 docs/                // Architecture, data-model, and workflow guides
 ```
 

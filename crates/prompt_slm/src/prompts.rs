@@ -178,3 +178,55 @@ FULL IR:
 Respond with only the JSON output, no explanation."#
     )
 }
+
+/// Generate the autofix suggestion prompt.
+pub fn suggest_fixes_prompt(content: &str, diagnostics_json: &str) -> String {
+    format!(
+        r#"You are a prompt improvement assistant. For each diagnostic issue, suggest a fix.
+
+DIAGNOSTIC TYPES AND FIXES:
+
+1. prompt/conflict-* → Reword to remove contradiction or add clarification
+2. prompt/unreachable-* → Remove unreachable code or adjust conditions
+3. prompt/malformed-* → Fix syntax (proper annotation format, matching brackets)
+4. prompt/style-* → Improve clarity (be more specific, add examples)
+5. prompt/safety-* → Add guardrails (input validation, edge case handling)
+
+OUTPUT FORMAT (JSON):
+{{
+  "fixes": [
+    {{
+      "title": "Short description of the fix",
+      "diagnostic_code": "prompt/issue-code",
+      "edits": [
+        {{
+          "start_line": 0,
+          "start_col": 0,
+          "end_line": 0,
+          "end_col": 10,
+          "new_text": "replacement text"
+        }}
+      ],
+      "is_preferred": true
+    }}
+  ]
+}}
+
+RULES:
+1. Line/column numbers are 0-indexed
+2. is_preferred=true for safe, obvious fixes
+3. is_preferred=false for fixes that change behavior significantly
+4. For insertions, use same start/end position
+5. For deletions, use empty new_text
+
+---
+PROMPT TEMPLATE:
+{content}
+
+DIAGNOSTICS:
+{diagnostics_json}
+---
+
+Respond with only the JSON output, no explanation."#
+    )
+}

@@ -13,23 +13,92 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum ConfigError {
-    #[error("No provider configured and none auto-detected from environment")]
+    #[error("No provider configured.\n\nTo fix this, set one of these environment variables:\n  export OPENAI_API_KEY=\"sk-...\"\n  export ANTHROPIC_API_KEY=\"sk-ant-...\"")]
     NoProvider,
 
-    #[error("Missing required field: {field}")]
+    #[error("Missing required field: {field}\n\nTo fix this, add '{field}' to your configuration.")]
     MissingField { field: &'static str },
 
-    #[error("Invalid configuration value for {field}: {value}")]
-    InvalidValue { field: &'static str, value: String },
+    #[error("Invalid configuration value for {field}: {value}\n\nExpected: {hint}")]
+    InvalidValue { field: &'static str, value: String, hint: String },
 
     #[error("Failed to read config file: {0}")]
     FileError(#[from] std::io::Error),
 
-    #[error("Failed to parse config file: {0}")]
-    ParseError(String),
+    #[error("Failed to parse config file: {message}\n\nCheck your TOML syntax at {location}")]
+    ParseError { message: String, location: String },
 
-    #[error("API key not found in environment: {0}")]
-    ApiKeyNotFound(String),
+    #[error("API key not found: {env_var}\n\nTo fix this, set the environment variable:\n  export {env_var}=\"your-api-key\"")]
+    ApiKeyNotFound { env_var: String },
+
+    #[error("Custom HTTP provider requires an endpoint URL.\n\nTo fix this, add 'endpoint' to your configuration:\n  endpoint = \"https://your-api.example.com/v1/chat/completions\"")]
+    MissingEndpoint,
+
+    #[error("Invalid timeout value: {value}ms (must be between 1000 and 300000)\n\nTo fix this, use a value like:\n  timeout_ms = 30000")]
+    InvalidTimeout { value: u64 },
+
+    #[error("Unknown provider: {provider}\n\nSupported providers: openai, anthropic, custom_http, local")]
+    UnknownProvider { provider: String },
+}
+
+/// Validation result with warnings.
+#[derive(Debug)]
+pub struct ValidationResult {
+    pub config: ProviderConfig,
+    pub warnings: Vec<String>,
+}
+
+/// Validate a provider configuration.
+pub fn validate_config(config: &ProviderConfig) -> Result<ValidationResult, ConfigError> {
+    let mut warnings = Vec::new();
+
+    // Check for required fields based on provider type
+    match config.provider {
+        ProviderKind::CustomHttp => {
+            if config.endpoint.is_none() {
+                return Err(ConfigError::MissingEndpoint);
+            }
+        }
+        ProviderKind::Local => {
+            // Local doesn't need API key
+            if config.endpoint.is_none() {
+                warnings.push("No endpoint specified for local provider, using http://localhost:11434".to_string());
+            }
+        }
+        ProviderKind::OpenAI | ProviderKind::Anthropic => {
+            // Check API key availability
+            if config.api_key.is_none() && config.api_key_env.is_none() {
+                let env_var = match config.provider {
+                    ProviderKind::OpenAI => "OPENAI_API_KEY",
+                    ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
+                    _ => "API_KEY",
+                };
+                return Err(ConfigError::ApiKeyNotFound { env_var: env_var.to_string() });
+            }
+
+            // Verify the API key is actually set
+            if let Some(env_var) = &config.api_key_env {
+                if env::var(env_var).is_err() {
+                    return Err(ConfigError::ApiKeyNotFound { env_var: env_var.clone() });
+                }
+            }
+        }
+    }
+
+    // Validate timeout
+    if config.timeout_ms < 1000 || config.timeout_ms > 300000 {
+        return Err(ConfigError::InvalidTimeout { value: config.timeout_ms });
+    }
+
+    // Warn about common issues
+    if config.model.is_empty() {
+        warnings.push("No model specified, will use provider default".to_string());
+    }
+
+    Ok(ValidationResult {
+        config: config.clone(),
+        warnings,
+    })
 }
 
 /// Auto-detection configuration for providers.
@@ -76,7 +145,7 @@ pub fn resolve_api_key(config: &ProviderConfig) -> Result<String, ConfigError> {
     }
 
     if let Some(env_var) = &config.api_key_env {
-        return env::var(env_var).map_err(|_| ConfigError::ApiKeyNotFound(env_var.clone()));
+        return env::var(env_var).map_err(|_| ConfigError::ApiKeyNotFound { env_var: env_var.clone() });
     }
 
     Err(ConfigError::MissingField { field: "api_key" })
@@ -92,7 +161,10 @@ pub struct WorkspaceConfig {
 /// Load workspace configuration from a TOML file.
 pub fn load_workspace_config(path: &Path) -> Result<WorkspaceConfig, ConfigError> {
     let content = std::fs::read_to_string(path)?;
-    toml::from_str(&content).map_err(|e| ConfigError::ParseError(e.to_string()))
+    toml::from_str(&content).map_err(|e| ConfigError::ParseError {
+        message: e.message().to_string(),
+        location: e.span().map(|s| format!("line {}", s.start)).unwrap_or_else(|| "unknown".to_string()),
+    })
 }
 
 /// Resolve the final provider configuration.
