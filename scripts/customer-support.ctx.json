@@ -1,0 +1,27 @@
+{
+  "customer": {
+    "name": "Sarah Chen",
+    "tier": "enterprise",
+    "tenure": 24
+  },
+  "issue": {
+    "category": "refund",
+    "description": "Charged twice for annual subscription renewal",
+    "amount": 499,
+    "purchase_date": "2025-11-15"
+  },
+  "context": {
+    "previous_tickets": [
+      {
+        "date": "2025-09-01",
+        "summary": "Billing address update",
+        "resolution": "resolved"
+      },
+      {
+        "date": "2025-06-15",
+        "summary": "Feature access question",
+        "resolution": "resolved"
+      }
+    ]
+  }
+}

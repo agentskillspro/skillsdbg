@@ -53,6 +53,16 @@ impl PromptIR {
     pub fn breakpoints(&self) -> Vec<&IRNode> {
         self.nodes_by_kind(IRKind::Breakpoint)
     }
+
+    /// Get all skill instruction nodes.
+    pub fn skill_instructions(&self) -> Vec<&IRNode> {
+        self.nodes_by_kind(IRKind::SkillInstruction)
+    }
+
+    /// Get all skill constraint nodes.
+    pub fn skill_constraints(&self) -> Vec<&IRNode> {
+        self.nodes_by_kind(IRKind::SkillConstraint)
+    }
 }
 
 /// A single node in the IR tree.
@@ -80,6 +90,10 @@ pub enum IRKind {
     Breakpoint,
     Section,
     Directive,
+    /// A behavioral instruction extracted from a skill body
+    SkillInstruction,
+    /// A constraint from skill frontmatter or inferred from instructions
+    SkillConstraint,
 }
 
 impl std::fmt::Display for IRKind {
@@ -90,6 +104,8 @@ impl std::fmt::Display for IRKind {
             IRKind::Breakpoint => write!(f, "Breakpoint"),
             IRKind::Section => write!(f, "Section"),
             IRKind::Directive => write!(f, "Directive"),
+            IRKind::SkillInstruction => write!(f, "Instruction"),
+            IRKind::SkillConstraint => write!(f, "Constraint"),
         }
     }
 }

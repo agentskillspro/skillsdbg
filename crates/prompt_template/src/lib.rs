@@ -5,6 +5,10 @@
 //! - Conditionals: `{% if condition %} ... {% endif %}`
 //! - Loops: `{% for item in items %} ... {% endfor %}`
 //! - Annotations: `// @rule RULE:NAME`
+//! - Claude Code skill files (SKILL.md with YAML frontmatter)
+
+pub mod skill;
+pub mod skill_directory;
 
 use std::collections::HashMap;
 

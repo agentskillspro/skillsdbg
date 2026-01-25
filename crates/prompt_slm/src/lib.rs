@@ -97,4 +97,21 @@ pub trait AnalysisProvider: Send + Sync {
         content: &str,
         diagnostics: &[PromptDiagnostic],
     ) -> AnalysisResult<Vec<SuggestedFix>>;
+
+    /// Generate IR from a Claude Code skill file.
+    async fn generate_skill_ir(
+        &self,
+        content: &str,
+        frontmatter_json: &str,
+        uri: &str,
+        version: i32,
+    ) -> AnalysisResult<PromptIR>;
+
+    /// Lint a Claude Code skill file.
+    async fn lint_skill(
+        &self,
+        content: &str,
+        frontmatter_json: &str,
+        ir: &PromptIR,
+    ) -> AnalysisResult<Vec<PromptDiagnostic>>;
 }

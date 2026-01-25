@@ -179,6 +179,130 @@ Respond with only the JSON output, no explanation."#
     )
 }
 
+/// Generate IR from a Claude Code skill file.
+pub fn skill_ir_generation_prompt(content: &str, frontmatter_json: &str) -> String {
+    format!(
+        r#"You are a skill analyzer. Parse the following Claude Code SKILL.md file and extract structured information.
+
+INPUT FORMAT:
+- SKILL.md files have YAML frontmatter between --- delimiters
+- Body contains Markdown instructions for Claude Code
+- `$ARGUMENTS` is substituted with user arguments
+- `${{{{CLAUDE_SESSION_ID}}}}` is the current session identifier
+- `!command` executes shell commands dynamically before Claude sees the content
+- Files in scripts/, references/, resources/ are skill resources
+
+OUTPUT FORMAT (JSON):
+{{
+  "nodes": [
+    {{
+      "id": "INSTRUCTION:SNAKE_CASE_ID or CONSTRAINT:SNAKE_CASE_ID",
+      "kind": "SkillInstruction | SkillConstraint",
+      "label": "human-readable description",
+      "range": {{ "start_line": N, "start_col": N, "end_line": N, "end_col": N }},
+      "meta": {{
+        "category": "behavior | safety | output | context | access | null",
+        "priority": N or null,
+        "inferred": true | false,
+        "source": "frontmatter | body"
+      }}
+    }}
+  ],
+  "meta": {{
+    "parser_version": "1.0",
+    "confidence": 0.0-1.0,
+    "engine": "llm",
+    "warnings": ["any parsing warnings"]
+  }}
+}}
+
+PARSING RULES:
+1. Extract behavioral instructions from the body (imperatives like "Always...", "Never...", "When...", "Focus on...")
+2. Convert frontmatter constraints to SkillConstraint nodes:
+   - `allowed-tools` becomes a CONSTRAINT:TOOL_RESTRICTION
+   - `disable-model-invocation: true` becomes CONSTRAINT:USER_ONLY
+   - `user-invocable: false` becomes CONSTRAINT:MODEL_ONLY
+3. Infer implicit constraints from instructions
+4. Mark nodes with source="frontmatter" or source="body"
+5. Generate deterministic IDs: INSTRUCTION:SNAKE_CASE or CONSTRAINT:SNAKE_CASE
+6. Capture accurate line/column ranges (0-indexed, relative to full file)
+7. Set confidence based on clarity (1.0 for explicit constraints, lower for inferred)
+
+---
+SKILL FRONTMATTER (pre-parsed):
+{frontmatter_json}
+
+SKILL CONTENT:
+{content}
+---
+
+Respond with only the JSON output, no explanation."#
+    )
+}
+
+/// Lint a Claude Code skill file.
+pub fn skill_lint_prompt(content: &str, ir_json: &str, frontmatter_json: &str) -> String {
+    format!(
+        r#"You are a skill linter. Analyze the following SKILL.md file and IR for potential issues.
+
+OUTPUT FORMAT (JSON):
+{{
+  "diagnostics": [
+    {{
+      "message": "Description of the issue",
+      "range": {{ "start_line": N, "start_col": N, "end_line": N, "end_col": N }},
+      "severity": "Error | Warning | Info",
+      "code": "skill/issue-code"
+    }}
+  ]
+}}
+
+ISSUE TYPES TO DETECT:
+
+1. FRONTMATTER (skill/frontmatter-*)
+   - Missing or invalid required fields
+   - Unknown or deprecated fields
+   - Invalid allowed-tools values
+
+2. INSTRUCTIONS (skill/instruction-*)
+   - Vague or ambiguous instructions
+   - Contradictory instructions
+   - Missing edge case handling
+
+3. SAFETY (skill/safety-*)
+   - Overly permissive tool access (e.g., allowing all Bash commands)
+   - Missing safety constraints
+   - Potential prompt injection vulnerabilities from $ARGUMENTS
+
+4. SUBSTITUTIONS (skill/substitution-*)
+   - argument-hint set but $ARGUMENTS not used
+   - Unvalidated $ARGUMENTS usage (potential injection)
+   - Missing context handling for ${{{{CLAUDE_SESSION_ID}}}}
+
+5. STRUCTURE (skill/structure-*)
+   - Skill body too long (>500 lines)
+   - Missing progressive disclosure (should reference external docs)
+   - Deeply nested instructions
+
+6. RESOURCES (skill/resource-*)
+   - Broken references to scripts/references/resources
+   - Unused file references
+
+---
+SKILL FRONTMATTER:
+{frontmatter_json}
+
+SKILL CONTENT:
+{content}
+
+SKILL IR:
+{ir_json}
+---
+
+Respond with only the JSON output, no explanation."#
+    )
+}
+
 /// Generate the autofix suggestion prompt.
 pub fn suggest_fixes_prompt(content: &str, diagnostics_json: &str) -> String {
     format!(

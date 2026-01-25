@@ -1,5 +1,10 @@
 //! Analysis client implementation.
 
+use async_openai::{
+    config::OpenAIConfig,
+    types::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs},
+    Client as OpenAIClientLib,
+};
 use async_trait::async_trait;
 use prompt_ir::{
     AnalysisConfig, GeneratedTestCase, PromptDiagnostic, PromptIR, ProviderKind,
@@ -15,6 +20,7 @@ use crate::{AnalysisError, AnalysisProvider, AnalysisResult, SuggestedFix};
 /// Client for LLM-powered analysis.
 pub struct AnalysisClient {
     config: AnalysisConfig,
+    openai_client: Option<OpenAIClientLib<OpenAIConfig>>,
     http: Client,
 }
 
@@ -26,10 +32,43 @@ impl AnalysisClient {
             .build()
             .map_err(|e| AnalysisError::ConfigError(e.to_string()))?;
 
-        Ok(Self { config, http })
+        // Create OpenAI client if using OpenAI provider
+        let openai_client = if config.provider == ProviderKind::OpenAI {
+            let api_key = Self::resolve_api_key(&config)?;
+            let openai_config = if let Some(endpoint) = &config.endpoint {
+                OpenAIConfig::new()
+                    .with_api_key(&api_key)
+                    .with_api_base(endpoint)
+            } else {
+                OpenAIConfig::new().with_api_key(&api_key)
+            };
+            Some(OpenAIClientLib::with_config(openai_config))
+        } else {
+            None
+        };
+
+        Ok(Self {
+            config,
+            openai_client,
+            http,
+        })
     }
 
-    /// Get the endpoint URL for the configured provider.
+    /// Resolve the API key from config or environment.
+    fn resolve_api_key(config: &AnalysisConfig) -> AnalysisResult<String> {
+        if let Some(key) = &config.api_key {
+            return Ok(key.clone());
+        }
+
+        if let Some(env_var) = &config.api_key_env {
+            return std::env::var(env_var)
+                .map_err(|_| AnalysisError::ConfigError(format!("API key not found: {}", env_var)));
+        }
+
+        Err(AnalysisError::ConfigError("No API key configured".to_string()))
+    }
+
+    /// Get the endpoint URL for non-OpenAI providers.
     fn endpoint(&self) -> String {
         if let Some(endpoint) = &self.config.endpoint {
             return endpoint.clone();
@@ -45,26 +84,55 @@ impl AnalysisClient {
         }
     }
 
-    /// Resolve the API key from config or environment.
-    fn api_key(&self) -> AnalysisResult<String> {
-        if let Some(key) = &self.config.api_key {
-            return Ok(key.clone());
-        }
-
-        if let Some(env_var) = &self.config.api_key_env {
-            return std::env::var(env_var)
-                .map_err(|_| AnalysisError::ConfigError(format!("API key not found: {}", env_var)));
-        }
-
-        Err(AnalysisError::ConfigError("No API key configured".to_string()))
-    }
-
     /// Make a completion request to the LLM.
     async fn complete(&self, prompt: &str) -> AnalysisResult<String> {
-        let api_key = self.api_key()?;
+        // Use async-openai for OpenAI provider
+        if let Some(client) = &self.openai_client {
+            return self.complete_openai(client, prompt).await;
+        }
+
+        // Fall back to raw HTTP for other providers
+        self.complete_http(prompt).await
+    }
+
+    /// Complete using async-openai library.
+    async fn complete_openai(
+        &self,
+        client: &OpenAIClientLib<OpenAIConfig>,
+        prompt: &str,
+    ) -> AnalysisResult<String> {
+        debug!("Making OpenAI request with model {}", self.config.model);
+
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(&self.config.model)
+            .temperature(self.config.temperature as f32)
+            .messages(vec![ChatCompletionRequestUserMessageArgs::default()
+                .content(prompt)
+                .build()
+                .map_err(|e| AnalysisError::ConfigError(e.to_string()))?
+                .into()])
+            .build()
+            .map_err(|e| AnalysisError::ConfigError(e.to_string()))?;
+
+        let response = client
+            .chat()
+            .create(request)
+            .await
+            .map_err(|e| AnalysisError::ConnectionError(e.to_string()))?;
+
+        response
+            .choices
+            .first()
+            .and_then(|c| c.message.content.clone())
+            .ok_or_else(|| AnalysisError::ProviderError("No response content".to_string()))
+    }
+
+    /// Complete using raw HTTP (for Anthropic, CustomHttp, Local).
+    async fn complete_http(&self, prompt: &str) -> AnalysisResult<String> {
+        let api_key = Self::resolve_api_key(&self.config)?;
         let endpoint = self.endpoint();
 
-        debug!("Making analysis request to {}", endpoint);
+        debug!("Making HTTP request to {}", endpoint);
 
         let request_body = match self.config.provider {
             ProviderKind::Anthropic => json!({
@@ -131,15 +199,24 @@ impl AnalysisClient {
         response: &str,
     ) -> AnalysisResult<T> {
         // Strip markdown code blocks if present
-        let json_str = response
-            .trim()
-            .strip_prefix("```json")
-            .unwrap_or(response)
-            .strip_prefix("```")
-            .unwrap_or(response)
-            .strip_suffix("```")
-            .unwrap_or(response)
-            .trim();
+        let trimmed = response.trim();
+        let json_str = if trimmed.starts_with("```json") {
+            trimmed
+                .strip_prefix("```json")
+                .unwrap()
+                .strip_suffix("```")
+                .unwrap_or(trimmed)
+                .trim()
+        } else if trimmed.starts_with("```") {
+            trimmed
+                .strip_prefix("```")
+                .unwrap()
+                .strip_suffix("```")
+                .unwrap_or(trimmed)
+                .trim()
+        } else {
+            trimmed
+        };
 
         serde_json::from_str(json_str).map_err(|e| {
             AnalysisError::ParseError(format!("Failed to parse JSON: {} - {}", e, json_str))
@@ -253,5 +330,51 @@ impl AnalysisProvider for AnalysisClient {
 
         let parsed: FixResponse = self.parse_json_response(&response)?;
         Ok(parsed.fixes)
+    }
+
+    async fn generate_skill_ir(
+        &self,
+        content: &str,
+        frontmatter_json: &str,
+        uri: &str,
+        version: i32,
+    ) -> AnalysisResult<PromptIR> {
+        let prompt = prompts::skill_ir_generation_prompt(content, frontmatter_json);
+        let response = self.complete(&prompt).await?;
+
+        #[derive(serde::Deserialize)]
+        struct IrResponse {
+            nodes: Vec<prompt_ir::IRNode>,
+            meta: Option<prompt_ir::IRMeta>,
+        }
+
+        let parsed: IrResponse = self.parse_json_response(&response)?;
+
+        Ok(PromptIR {
+            uri: uri.to_string(),
+            version,
+            nodes: parsed.nodes,
+            meta: parsed.meta,
+        })
+    }
+
+    async fn lint_skill(
+        &self,
+        content: &str,
+        frontmatter_json: &str,
+        ir: &PromptIR,
+    ) -> AnalysisResult<Vec<PromptDiagnostic>> {
+        let ir_json = serde_json::to_string(ir)
+            .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
+        let prompt = prompts::skill_lint_prompt(content, &ir_json, frontmatter_json);
+        let response = self.complete(&prompt).await?;
+
+        #[derive(serde::Deserialize)]
+        struct LintResponse {
+            diagnostics: Vec<PromptDiagnostic>,
+        }
+
+        let parsed: LintResponse = self.parse_json_response(&response)?;
+        Ok(parsed.diagnostics)
     }
 }

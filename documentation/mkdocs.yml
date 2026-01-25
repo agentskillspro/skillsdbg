@@ -163,6 +163,8 @@ nav:
       - guide/telemetry/index.md
       - Available Metrics: guide/telemetry/metrics.md
       - CLI Metrics: guide/telemetry/cli.md
+    - Case Studies:
+      - Analyzing Plain Prompts: guide/case-study-plain-prompt.md
   - VS Code Extension:
     - vscode/index.md
     - Installation: vscode/installation.md

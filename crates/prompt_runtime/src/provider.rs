@@ -1,5 +1,10 @@
 //! Provider client implementations.
 
+use async_openai::{
+    config::OpenAIConfig,
+    types::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs},
+    Client as OpenAIClientLib,
+};
 use async_trait::async_trait;
 use prompt_ir::{ProviderConfig, ProviderKind};
 use reqwest::Client;
@@ -29,32 +34,29 @@ pub fn create_client(config: &ProviderConfig) -> RuntimeResult<Box<dyn ProviderC
     }
 }
 
-/// OpenAI provider client.
+/// OpenAI provider client using async-openai library.
 pub struct OpenAIClient {
-    http: Client,
+    client: OpenAIClientLib<OpenAIConfig>,
     model: String,
-    api_key: String,
-    endpoint: String,
-    timeout_ms: u64,
 }
 
 impl OpenAIClient {
     pub fn new(config: &ProviderConfig) -> RuntimeResult<Self> {
         let api_key = resolve_api_key(config)?;
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_millis(config.timeout_ms))
-            .build()
-            .map_err(|e| RuntimeError::ConfigError(e.to_string()))?;
+
+        let openai_config = if let Some(endpoint) = &config.endpoint {
+            OpenAIConfig::new()
+                .with_api_key(&api_key)
+                .with_api_base(endpoint)
+        } else {
+            OpenAIConfig::new().with_api_key(&api_key)
+        };
+
+        let client = OpenAIClientLib::with_config(openai_config);
 
         Ok(Self {
-            http,
+            client,
             model: config.model.clone(),
-            api_key,
-            endpoint: config
-                .endpoint
-                .clone()
-                .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_string()),
-            timeout_ms: config.timeout_ms,
         })
     }
 }
@@ -62,35 +64,28 @@ impl OpenAIClient {
 #[async_trait]
 impl ProviderClient for OpenAIClient {
     async fn complete(&self, prompt: &str) -> RuntimeResult<String> {
-        let body = json!({
-            "model": &self.model,
-            "messages": [{"role": "user", "content": prompt}]
-        });
+        let request = CreateChatCompletionRequestArgs::default()
+            .model(&self.model)
+            .messages(vec![ChatCompletionRequestUserMessageArgs::default()
+                .content(prompt)
+                .build()
+                .map_err(|e| RuntimeError::provider_error(e.to_string()))?
+                .into()])
+            .build()
+            .map_err(|e| RuntimeError::provider_error(e.to_string()))?;
 
         let response = self
-            .http
-            .post(&self.endpoint)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&body)
-            .send()
+            .client
+            .chat()
+            .create(request)
             .await
             .map_err(|e| RuntimeError::connection_error(e.to_string()))?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(RuntimeError::provider_error(format!("HTTP {}: {}", status, body)));
-        }
-
-        let json: Value = response
-            .json()
-            .await
-            .map_err(|e| RuntimeError::provider_error(e.to_string()))?;
-
-        json["choices"][0]["message"]["content"]
-            .as_str()
-            .map(|s| s.to_string())
-            .ok_or_else(|| RuntimeError::provider_error("Invalid response format"))
+        response
+            .choices
+            .first()
+            .and_then(|c| c.message.content.clone())
+            .ok_or_else(|| RuntimeError::provider_error("No response content"))
     }
 }
 
@@ -319,7 +314,6 @@ mod tests {
 
         let client = client.unwrap();
         assert_eq!(client.model, "gpt-4");
-        assert_eq!(client.endpoint, "https://api.openai.com/v1/chat/completions");
     }
 
     #[test]
@@ -436,7 +430,7 @@ mod tests {
         let mut config = openai_config();
         config.endpoint = Some("https://custom.openai.azure.com/v1/chat/completions".to_string());
 
-        let client = OpenAIClient::new(&config).unwrap();
-        assert_eq!(client.endpoint, "https://custom.openai.azure.com/v1/chat/completions");
+        let client = OpenAIClient::new(&config);
+        assert!(client.is_ok());
     }
 }

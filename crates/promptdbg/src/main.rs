@@ -18,6 +18,8 @@ use prompt_config::auto_detect_provider;
 use prompt_ir::AnalysisConfig;
 use prompt_runtime::DebugConfig;
 use prompt_slm::{AnalysisClient, AnalysisProvider};
+use prompt_template::skill::{parse_skill, validate_frontmatter};
+use prompt_template::skill_directory::SkillDirectory;
 use serde_json::Value;
 use tracing::{info, Level};
 use tracing_subscriber::FmtSubscriber;
@@ -134,6 +136,26 @@ enum Commands {
 
     /// Start the Debug Adapter Protocol server
     Dap,
+
+    /// Analyze a SKILL.md file
+    AnalyzeSkill {
+        /// Path to the SKILL.md file
+        file: PathBuf,
+
+        /// Output format (json, pretty)
+        #[arg(short, long, default_value = "pretty")]
+        format: String,
+    },
+
+    /// Validate a skill directory (checks SKILL.md and references)
+    ValidateSkill {
+        /// Path to directory containing SKILL.md
+        dir: PathBuf,
+
+        /// Output format (json, pretty)
+        #[arg(short, long, default_value = "pretty")]
+        format: String,
+    },
 }
 
 #[tokio::main]
@@ -178,6 +200,12 @@ async fn main() -> Result<()> {
         }
         Commands::Dap => {
             run_dap().await
+        }
+        Commands::AnalyzeSkill { file, format } => {
+            analyze_skill(&file, &format).await
+        }
+        Commands::ValidateSkill { dir, format } => {
+            validate_skill(&dir, &format)
         }
     }
 }
@@ -630,6 +658,259 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
                 println!("Applied {} fix(es) to {}", fixes.len(), file.display());
             } else {
                 println!("Run with --apply to apply these fixes.");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
+    let content = std::fs::read_to_string(file)
+        .with_context(|| format!("Failed to read file: {}", file.display()))?;
+
+    // Parse skill file
+    let skill = parse_skill(&content)
+        .map_err(|e| anyhow::anyhow!("Failed to parse skill: {}", e))?;
+
+    // Validate frontmatter
+    let fm_diagnostics = validate_frontmatter(&skill);
+
+    // Try to get LLM analysis if provider is available
+    let (ir, lint_diagnostics) = if let Some(provider_config) = auto_detect_provider() {
+        info!("Using provider: {} ({})", provider_config.provider, provider_config.model);
+        let analysis_config = AnalysisConfig::from(&provider_config);
+        let analysis_client = AnalysisClient::new(analysis_config)?;
+
+        // Serialize frontmatter for analysis
+        let fm_json = serde_json::to_string(&serde_json::json!({
+            "name": skill.frontmatter.name,
+            "description": skill.frontmatter.description,
+            "allowed_tools": skill.frontmatter.allowed_tools,
+            "model": skill.frontmatter.model,
+            "argument_hint": skill.frontmatter.argument_hint,
+            "disable_model_invocation": skill.frontmatter.disable_model_invocation,
+        }))?;
+
+        info!("Generating IR...");
+        let ir = analysis_client.generate_skill_ir(&content, &fm_json, &file.display().to_string(), 1).await?;
+
+        info!("Running linter...");
+        let diags = analysis_client.lint_skill(&content, &fm_json, &ir).await?;
+
+        (Some(ir), diags)
+    } else {
+        info!("No provider configured, performing local analysis only");
+        (None, Vec::new())
+    };
+
+    match format {
+        "json" => {
+            let output = serde_json::json!({
+                "skill": {
+                    "name": skill.frontmatter.name,
+                    "description": skill.frontmatter.description,
+                    "allowed_tools": skill.frontmatter.allowed_tools,
+                    "model": skill.frontmatter.model,
+                    "argument_hint": skill.frontmatter.argument_hint,
+                },
+                "substitutions": {
+                    "arguments": skill.arguments_locations.len(),
+                    "session_id": skill.session_id_locations.len(),
+                },
+                "commands": skill.command_executions.len(),
+                "links": skill.markdown_links.len(),
+                "ir": ir,
+                "frontmatter_diagnostics": fm_diagnostics,
+                "lint_diagnostics": lint_diagnostics,
+            });
+            println!("{}", serde_json::to_string_pretty(&output)?);
+        }
+        _ => {
+            println!("=== Skill: {} ===", skill.frontmatter.name);
+            println!("  Description: {}", skill.frontmatter.description);
+            println!();
+
+            println!("=== Frontmatter Properties ===");
+            if !skill.frontmatter.allowed_tools.is_empty() {
+                println!("  allowed-tools: {}", skill.frontmatter.allowed_tools.join(", "));
+            }
+            if let Some(model) = &skill.frontmatter.model {
+                println!("  model: {}", model);
+            }
+            if let Some(hint) = &skill.frontmatter.argument_hint {
+                println!("  argument-hint: {}", hint);
+            }
+            if skill.frontmatter.disable_model_invocation {
+                println!("  disable-model-invocation: true");
+            }
+            println!();
+
+            println!("=== Substitutions ===");
+            println!("  $ARGUMENTS: {} occurrence(s)", skill.arguments_locations.len());
+            for loc in &skill.arguments_locations {
+                println!("    Line {}:{}", loc.range.start_line + 1, loc.range.start_col + 1);
+            }
+            println!("  ${{CLAUDE_SESSION_ID}}: {} occurrence(s)", skill.session_id_locations.len());
+            for loc in &skill.session_id_locations {
+                println!("    Line {}:{}", loc.range.start_line + 1, loc.range.start_col + 1);
+            }
+            println!();
+
+            if !skill.command_executions.is_empty() {
+                println!("=== Dynamic Commands ({}) ===", skill.command_executions.len());
+                for cmd in &skill.command_executions {
+                    println!("  `!{}` at line {}", cmd.command, cmd.range.start_line + 1);
+                }
+                println!();
+            }
+
+            if !skill.markdown_links.is_empty() {
+                println!("=== File References ({}) ===", skill.markdown_links.len());
+                for link in &skill.markdown_links {
+                    println!("  [{}]({}) at line {}", link.text, link.target, link.range.start_line + 1);
+                }
+                println!();
+            }
+
+            if let Some(ir) = &ir {
+                println!("=== IR Nodes ({}) ===", ir.nodes.len());
+                for node in &ir.nodes {
+                    println!("  [{:?}] {} - {}", node.kind, node.id, node.label.as_deref().unwrap_or(""));
+                }
+                println!();
+            }
+
+            let total_diags = fm_diagnostics.len() + lint_diagnostics.len();
+            if total_diags > 0 {
+                println!("=== Diagnostics ({}) ===", total_diags);
+
+                for diag in &fm_diagnostics {
+                    let icon = match diag.severity {
+                        prompt_template::skill::DiagnosticSeverity::Error => "✗",
+                        prompt_template::skill::DiagnosticSeverity::Warning => "⚠",
+                        prompt_template::skill::DiagnosticSeverity::Info => "ℹ",
+                    };
+                    println!("  {} [{}] Line {}: {}", icon, diag.code, diag.range.start_line + 1, diag.message);
+                }
+
+                for diag in &lint_diagnostics {
+                    let icon = match diag.severity {
+                        prompt_ir::DiagnosticSeverity::Error => "✗",
+                        prompt_ir::DiagnosticSeverity::Warning => "⚠",
+                        prompt_ir::DiagnosticSeverity::Info => "ℹ",
+                    };
+                    println!("  {} Line {}: {}", icon, diag.range.start_line + 1, diag.message);
+                }
+            } else {
+                println!("No issues found.");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
+    // Load and validate skill directory
+    let skill_dir = SkillDirectory::load(dir)
+        .map_err(|e| anyhow::anyhow!("Failed to load skill directory: {}", e))?;
+
+    // Run validation
+    let diagnostics = skill_dir.validate();
+
+    // Count files
+    let skill_lines = skill_dir.skill_file.body.lines().count();
+
+    match format {
+        "json" => {
+            let output = serde_json::json!({
+                "root": skill_dir.root,
+                "skill": {
+                    "name": skill_dir.skill_file.frontmatter.name,
+                    "description": skill_dir.skill_file.frontmatter.description,
+                    "body_lines": skill_lines,
+                },
+                "references": skill_dir.references.iter().map(|r| serde_json::json!({
+                    "path": r.path,
+                    "line_count": r.line_count,
+                    "referenced_from": r.referenced_from.iter().map(|l| &l.target).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "scripts": skill_dir.scripts.iter().map(|s| serde_json::json!({
+                    "path": s.path,
+                })).collect::<Vec<_>>(),
+                "resources": skill_dir.resources.iter().map(|r| &r.path).collect::<Vec<_>>(),
+                "diagnostics": diagnostics,
+            });
+            println!("{}", serde_json::to_string_pretty(&output)?);
+        }
+        _ => {
+            println!("=== Skill Directory: {} ===", dir.display());
+            println!("  SKILL.md: {} lines", skill_lines);
+            println!("  references/: {} files ({} total lines)",
+                skill_dir.references.len(),
+                skill_dir.references.iter().map(|r| r.line_count).sum::<usize>());
+            println!("  scripts/: {} files", skill_dir.scripts.len());
+            println!("  resources/: {} files", skill_dir.resources.len());
+            println!();
+
+            if !skill_dir.references.is_empty() {
+                println!("=== Reference Files ===");
+                for reference in &skill_dir.references {
+                    let status = if !reference.referenced_from.is_empty() {
+                        format!("(referenced at line {})",
+                            reference.referenced_from.first()
+                                .map(|l| l.range.start_line + 1)
+                                .unwrap_or(0))
+                    } else {
+                        "(not referenced)".to_string()
+                    };
+                    println!("  {} {} - {} lines",
+                        reference.path.display(),
+                        status,
+                        reference.line_count);
+                }
+                println!();
+            }
+
+            if !skill_dir.scripts.is_empty() {
+                println!("=== Script Files ===");
+                for script in &skill_dir.scripts {
+                    println!("  {}", script.path.display());
+                }
+                println!();
+            }
+
+            if diagnostics.is_empty() {
+                println!("No issues found.");
+            } else {
+                println!("=== Diagnostics ({}) ===", diagnostics.len());
+                for diag in &diagnostics {
+                    let icon = match diag.severity {
+                        prompt_template::skill::DiagnosticSeverity::Error => "✗",
+                        prompt_template::skill::DiagnosticSeverity::Warning => "⚠",
+                        prompt_template::skill::DiagnosticSeverity::Info => "ℹ",
+                    };
+                    println!("  {} [{}] {}", icon, diag.code, diag.message);
+                    if let Some(path) = &diag.file_path {
+                        println!("    at {}", path.display());
+                    }
+                }
+            }
+
+            // Summary
+            let errors = diagnostics.iter()
+                .filter(|d| matches!(d.severity, prompt_template::skill::DiagnosticSeverity::Error))
+                .count();
+            let warnings = diagnostics.iter()
+                .filter(|d| matches!(d.severity, prompt_template::skill::DiagnosticSeverity::Warning))
+                .count();
+
+            println!();
+            if errors > 0 || warnings > 0 {
+                println!("Summary: {} error(s), {} warning(s)", errors, warnings);
+            } else {
+                println!("Summary: Skill directory is valid");
             }
         }
     }

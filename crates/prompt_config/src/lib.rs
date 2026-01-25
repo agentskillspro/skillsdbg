@@ -122,12 +122,21 @@ const AUTO_DETECT_ORDER: &[AutoDetect] = &[
 ];
 
 /// Attempt to auto-detect a provider from environment variables.
+///
+/// Model selection priority:
+/// 1. `OPENAI_MODEL` or `ANTHROPIC_MODEL` env var (if set)
+/// 2. Default model for the provider
 pub fn auto_detect_provider() -> Option<ProviderConfig> {
     for detect in AUTO_DETECT_ORDER {
         if env::var(detect.env_var).is_ok() {
+            // Check for model override env var (e.g., OPENAI_MODEL, ANTHROPIC_MODEL)
+            let model_env_var = detect.env_var.replace("_API_KEY", "_MODEL");
+            let model = env::var(&model_env_var)
+                .unwrap_or_else(|_| detect.default_model.to_string());
+
             return Some(ProviderConfig {
                 provider: detect.provider,
-                model: detect.default_model.to_string(),
+                model,
                 endpoint: None,
                 api_key: None,
                 api_key_env: Some(detect.env_var.to_string()),

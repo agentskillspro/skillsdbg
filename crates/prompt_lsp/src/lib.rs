@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use prompt_ir::{IRKind, IRNode, PromptDiagnostic, PromptIR, TextRange};
+use prompt_template::skill::{detect_document_kind, parse_skill, validate_frontmatter, DocumentKind};
 use prompt_template::{parse_annotations, AnnotationKind};
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
@@ -28,6 +29,8 @@ struct DocumentState {
     content: String,
     /// Document version
     version: i32,
+    /// Document kind (template, skill, or plain prompt)
+    kind: DocumentKind,
     /// Cached IR (if generated)
     ir: Option<PromptIR>,
     /// Cached diagnostics
@@ -81,6 +84,79 @@ impl PromptDbgServer {
         }
     }
 
+    /// Generate IR from a parsed skill file.
+    fn generate_skill_ir(
+        &self,
+        uri: &Url,
+        skill: &prompt_template::skill::ParsedSkill,
+        version: i32,
+    ) -> PromptIR {
+        let mut nodes = Vec::new();
+
+        // Add constraint nodes from frontmatter
+        if !skill.frontmatter.allowed_tools.is_empty() {
+            nodes.push(IRNode {
+                id: "CONSTRAINT:TOOL_RESTRICTION".to_string(),
+                kind: IRKind::SkillConstraint,
+                label: Some(format!(
+                    "Allowed tools: {}",
+                    skill.frontmatter.allowed_tools.join(", ")
+                )),
+                range: skill.frontmatter_range.clone(),
+                meta: Default::default(),
+            });
+        }
+
+        if skill.frontmatter.disable_model_invocation {
+            nodes.push(IRNode {
+                id: "CONSTRAINT:USER_ONLY".to_string(),
+                kind: IRKind::SkillConstraint,
+                label: Some("Can only be invoked by user".to_string()),
+                range: skill.frontmatter_range.clone(),
+                meta: Default::default(),
+            });
+        }
+
+        // Add substitution nodes
+        for (i, loc) in skill.arguments_locations.iter().enumerate() {
+            nodes.push(IRNode {
+                id: format!("SUBSTITUTION:ARGUMENTS_{}", i),
+                kind: IRKind::SkillInstruction,
+                label: Some("$ARGUMENTS substitution".to_string()),
+                range: loc.range.clone(),
+                meta: Default::default(),
+            });
+        }
+
+        for (i, loc) in skill.session_id_locations.iter().enumerate() {
+            nodes.push(IRNode {
+                id: format!("SUBSTITUTION:SESSION_ID_{}", i),
+                kind: IRKind::SkillInstruction,
+                label: Some("${CLAUDE_SESSION_ID} substitution".to_string()),
+                range: loc.range.clone(),
+                meta: Default::default(),
+            });
+        }
+
+        // Add command execution nodes
+        for (i, cmd) in skill.command_executions.iter().enumerate() {
+            nodes.push(IRNode {
+                id: format!("COMMAND:EXEC_{}", i),
+                kind: IRKind::SkillInstruction,
+                label: Some(format!("`!{}` command", cmd.command)),
+                range: cmd.range.clone(),
+                meta: Default::default(),
+            });
+        }
+
+        PromptIR {
+            uri: uri.to_string(),
+            version,
+            nodes,
+            meta: None,
+        }
+    }
+
     /// Convert IR nodes to LSP document symbols.
     fn ir_to_symbols(&self, ir: &PromptIR) -> Vec<DocumentSymbol> {
         ir.nodes
@@ -92,6 +168,8 @@ impl PromptDbgServer {
                     IRKind::Breakpoint => SymbolKind::BOOLEAN,
                     IRKind::Section => SymbolKind::NAMESPACE,
                     IRKind::Directive => SymbolKind::PROPERTY,
+                    IRKind::SkillInstruction => SymbolKind::FUNCTION,
+                    IRKind::SkillConstraint => SymbolKind::CONSTANT,
                 };
 
                 let range = self.text_range_to_lsp(&node.range);
@@ -335,11 +413,62 @@ impl LanguageServer for PromptDbgServer {
         let content = params.text_document.text;
         let version = params.text_document.version;
 
-        // Generate IR
-        let ir = self.generate_ir(&uri, &content, version).await;
+        // Detect document kind from filename
+        let filename = uri.path().rsplit('/').next().unwrap_or("");
+        let kind = detect_document_kind(filename, &content);
 
-        // Validate template
-        let diagnostics = self.validate_template(&content);
+        // Generate IR and diagnostics based on document kind
+        let (ir, diagnostics) = match kind {
+            DocumentKind::Skill => {
+                // Parse and validate skill file
+                let mut diags = Vec::new();
+                let ir = match parse_skill(&content) {
+                    Ok(skill) => {
+                        // Validate frontmatter
+                        for fm_diag in validate_frontmatter(&skill) {
+                            diags.push(PromptDiagnostic {
+                                message: fm_diag.message,
+                                range: fm_diag.range,
+                                severity: match fm_diag.severity {
+                                    prompt_template::skill::DiagnosticSeverity::Error => {
+                                        prompt_ir::DiagnosticSeverity::Error
+                                    }
+                                    prompt_template::skill::DiagnosticSeverity::Warning => {
+                                        prompt_ir::DiagnosticSeverity::Warning
+                                    }
+                                    prompt_template::skill::DiagnosticSeverity::Info => {
+                                        prompt_ir::DiagnosticSeverity::Info
+                                    }
+                                },
+                                code: Some(fm_diag.code),
+                            });
+                        }
+                        // Generate basic IR from skill structure
+                        self.generate_skill_ir(&uri, &skill, version)
+                    }
+                    Err(e) => {
+                        diags.push(PromptDiagnostic::error(
+                            format!("Failed to parse skill: {}", e),
+                            TextRange::new(0, 0, 0, 1),
+                        ));
+                        PromptIR {
+                            uri: uri.to_string(),
+                            version,
+                            nodes: vec![],
+                            meta: None,
+                        }
+                    }
+                };
+                (ir, diags)
+            }
+            DocumentKind::Template | DocumentKind::PlainPrompt => {
+                // Generate IR from annotations
+                let ir = self.generate_ir(&uri, &content, version).await;
+                // Validate template syntax
+                let diags = self.validate_template(&content);
+                (ir, diags)
+            }
+        };
 
         // Store document state
         {
@@ -349,6 +478,7 @@ impl LanguageServer for PromptDbgServer {
                 DocumentState {
                     content,
                     version,
+                    kind,
                     ir: Some(ir),
                     diagnostics: diagnostics.clone(),
                 },
@@ -373,11 +503,57 @@ impl LanguageServer for PromptDbgServer {
         if let Some(change) = params.content_changes.into_iter().last() {
             let content = change.text;
 
-            // Generate IR
-            let ir = self.generate_ir(&uri, &content, version).await;
+            // Detect document kind from filename
+            let filename = uri.path().rsplit('/').next().unwrap_or("");
+            let kind = detect_document_kind(filename, &content);
 
-            // Validate template
-            let diagnostics = self.validate_template(&content);
+            // Generate IR and diagnostics based on document kind
+            let (ir, diagnostics) = match kind {
+                DocumentKind::Skill => {
+                    let mut diags = Vec::new();
+                    let ir = match parse_skill(&content) {
+                        Ok(skill) => {
+                            for fm_diag in validate_frontmatter(&skill) {
+                                diags.push(PromptDiagnostic {
+                                    message: fm_diag.message,
+                                    range: fm_diag.range,
+                                    severity: match fm_diag.severity {
+                                        prompt_template::skill::DiagnosticSeverity::Error => {
+                                            prompt_ir::DiagnosticSeverity::Error
+                                        }
+                                        prompt_template::skill::DiagnosticSeverity::Warning => {
+                                            prompt_ir::DiagnosticSeverity::Warning
+                                        }
+                                        prompt_template::skill::DiagnosticSeverity::Info => {
+                                            prompt_ir::DiagnosticSeverity::Info
+                                        }
+                                    },
+                                    code: Some(fm_diag.code),
+                                });
+                            }
+                            self.generate_skill_ir(&uri, &skill, version)
+                        }
+                        Err(e) => {
+                            diags.push(PromptDiagnostic::error(
+                                format!("Failed to parse skill: {}", e),
+                                TextRange::new(0, 0, 0, 1),
+                            ));
+                            PromptIR {
+                                uri: uri.to_string(),
+                                version,
+                                nodes: vec![],
+                                meta: None,
+                            }
+                        }
+                    };
+                    (ir, diags)
+                }
+                DocumentKind::Template | DocumentKind::PlainPrompt => {
+                    let ir = self.generate_ir(&uri, &content, version).await;
+                    let diags = self.validate_template(&content);
+                    (ir, diags)
+                }
+            };
 
             // Store document state
             {
@@ -387,6 +563,7 @@ impl LanguageServer for PromptDbgServer {
                     DocumentState {
                         content,
                         version,
+                        kind,
                         ir: Some(ir),
                         diagnostics: diagnostics.clone(),
                     },
@@ -433,7 +610,13 @@ impl LanguageServer for PromptDbgServer {
         let docs = self.documents.read().await;
 
         if let Some(state) = docs.get(&params.text_document.uri) {
-            let tokens = semantic_tokens::tokenize(&state.content);
+            // Use appropriate tokenizer based on document kind
+            let tokens = match state.kind {
+                DocumentKind::Skill => semantic_tokens::tokenize_skill(&state.content),
+                DocumentKind::Template | DocumentKind::PlainPrompt => {
+                    semantic_tokens::tokenize(&state.content)
+                }
+            };
             return Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
                 result_id: None,
                 data: tokens,
