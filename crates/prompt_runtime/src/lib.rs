@@ -17,6 +17,7 @@ use thiserror::Error;
 
 pub mod cache;
 pub mod provider;
+pub mod skill_executor;
 pub mod telemetry;
 
 pub use cache::{
@@ -24,6 +25,10 @@ pub use cache::{
     ContentHash,
 };
 pub use provider::ProviderClient;
+pub use skill_executor::{
+    execute_skill, CommandBreakpoint, CommandOutput, LoadedReference, SkillExecutionConfig,
+    SkillExecutionResult, SkillExecutor, SkillStepKind, SkillTrace, SkillTraceStep,
+};
 pub use telemetry::{
     global_metrics, BreakpointMetrics, LintMetrics, MetricsCollector, MetricsSummary,
     ProviderMetrics, ProviderStats, TemplateMetrics,
@@ -51,6 +56,12 @@ pub enum RuntimeError {
 
     #[error("Breakpoint hit: {node_id} at line {line}")]
     BreakpointHit { node_id: String, line: u32 },
+
+    #[error("Command execution failed: {command}\n{message}")]
+    CommandExecutionError { command: String, message: String },
+
+    #[error("Command timeout after {timeout_ms}ms: {command}")]
+    CommandTimeout { command: String, timeout_ms: u64 },
 }
 
 impl RuntimeError {

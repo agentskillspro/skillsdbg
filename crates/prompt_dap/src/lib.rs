@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use prompt_ir::{PromptIR, TraceStep};
-use prompt_runtime::BreakpointLocation;
+use prompt_runtime::{BreakpointLocation, CommandBreakpoint, SkillExecutionResult};
+use prompt_template::skill_directory::SkillDirectory;
 use prompt_template::RenderResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -58,6 +59,18 @@ pub struct DebugSession {
     pub render_result: Option<RenderResult>,
     /// Stop on entry
     pub stop_on_entry: bool,
+
+    // Skill debugging fields
+    /// Whether this is a skill debug session
+    pub is_skill: bool,
+    /// Skill directory (for multi-file skills)
+    pub skill_dir: Option<SkillDirectory>,
+    /// Skill execution result
+    pub skill_result: Option<SkillExecutionResult>,
+    /// Current skill execution phase
+    pub skill_phase: SkillDebugPhase,
+    /// Command breakpoints (by line or pattern)
+    pub command_breakpoints: Vec<CommandBreakpoint>,
 }
 
 /// Execution state of the debug session.
@@ -71,6 +84,19 @@ pub enum ExecutionState {
     Paused { line: u32, reason: String },
     /// Stopped (completed or error)
     Stopped { reason: String },
+}
+
+/// Skill execution phase for debugging.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum SkillDebugPhase {
+    #[default]
+    NotStarted,
+    Substitution,
+    ReferenceLoading,
+    CommandExecution { command_index: usize },
+    PromptBuild,
+    LlmCall,
+    Completed,
 }
 
 impl Default for DebugSession {
@@ -89,6 +115,12 @@ impl Default for DebugSession {
             source_lines: Vec::new(),
             render_result: None,
             stop_on_entry: false,
+            // Skill debugging fields
+            is_skill: false,
+            skill_dir: None,
+            skill_result: None,
+            skill_phase: SkillDebugPhase::default(),
+            command_breakpoints: Vec::new(),
         }
     }
 }
@@ -314,8 +346,132 @@ impl DebugSession {
 
                 vars
             }
+            // Skill-specific scopes
+            3 if self.is_skill => self.get_skill_variables(),
+            4 if self.is_skill => self.get_command_variables(),
+            5 if self.is_skill => self.get_reference_variables(),
             _ => Vec::new(),
         }
+    }
+
+    /// Get skill metadata variables.
+    fn get_skill_variables(&self) -> Vec<Variable> {
+        let mut vars = Vec::new();
+
+        if let Some(result) = &self.skill_result {
+            vars.push(Variable {
+                name: "_skill_name".to_string(),
+                value: format!("\"{}\"", result.trace.skill_name),
+                type_name: Some("string".to_string()),
+                variables_reference: 0,
+            });
+
+            vars.push(Variable {
+                name: "_session_id".to_string(),
+                value: format!("\"{}\"", result.trace.session_id),
+                type_name: Some("string".to_string()),
+                variables_reference: 0,
+            });
+
+            vars.push(Variable {
+                name: "_final_prompt_length".to_string(),
+                value: result.final_prompt.len().to_string(),
+                type_name: Some("number".to_string()),
+                variables_reference: 0,
+            });
+
+            vars.push(Variable {
+                name: "_completed".to_string(),
+                value: result.trace.completed.to_string(),
+                type_name: Some("boolean".to_string()),
+                variables_reference: 0,
+            });
+
+            vars.push(Variable {
+                name: "_steps_count".to_string(),
+                value: result.trace.steps.len().to_string(),
+                type_name: Some("number".to_string()),
+                variables_reference: 0,
+            });
+        }
+
+        vars
+    }
+
+    /// Get command execution variables.
+    fn get_command_variables(&self) -> Vec<Variable> {
+        let mut vars = Vec::new();
+
+        if let Some(result) = &self.skill_result {
+            for (i, cmd) in result.commands_executed.iter().enumerate() {
+                let status = if cmd.exit_code == 0 { "✓" } else { "✗" };
+                vars.push(Variable {
+                    name: format!("command_{}", i),
+                    value: format!("{} `{}` → exit {}", status, cmd.command, cmd.exit_code),
+                    type_name: Some("command".to_string()),
+                    variables_reference: 0,
+                });
+
+                if !cmd.stdout.is_empty() {
+                    let preview = if cmd.stdout.len() > 100 {
+                        format!("{}...", &cmd.stdout[..100])
+                    } else {
+                        cmd.stdout.clone()
+                    };
+                    vars.push(Variable {
+                        name: format!("command_{}_stdout", i),
+                        value: format!("\"{}\"", preview.replace('\n', "\\n")),
+                        type_name: Some("string".to_string()),
+                        variables_reference: 0,
+                    });
+                }
+
+                if !cmd.stderr.is_empty() {
+                    let preview = if cmd.stderr.len() > 100 {
+                        format!("{}...", &cmd.stderr[..100])
+                    } else {
+                        cmd.stderr.clone()
+                    };
+                    vars.push(Variable {
+                        name: format!("command_{}_stderr", i),
+                        value: format!("\"{}\"", preview.replace('\n', "\\n")),
+                        type_name: Some("string".to_string()),
+                        variables_reference: 0,
+                    });
+                }
+
+                vars.push(Variable {
+                    name: format!("command_{}_duration_ms", i),
+                    value: cmd.duration_ms.to_string(),
+                    type_name: Some("number".to_string()),
+                    variables_reference: 0,
+                });
+            }
+        }
+
+        vars
+    }
+
+    /// Get reference file variables.
+    fn get_reference_variables(&self) -> Vec<Variable> {
+        let mut vars = Vec::new();
+
+        if let Some(result) = &self.skill_result {
+            for reference in &result.references_loaded {
+                vars.push(Variable {
+                    name: format!("[{}]", reference.link_text),
+                    value: format!(
+                        "{} ({} lines)",
+                        reference.path.display(),
+                        reference.line_count
+                    ),
+                    type_name: Some("reference".to_string()),
+                    variables_reference: 0,
+                });
+            }
+        }
+
+        vars
     }
 }
 

@@ -73,9 +73,13 @@ async function startLanguageServer(context: vscode.ExtensionContext) {
         documentSelector: [
             { scheme: 'file', language: 'prompt' },
             { scheme: 'file', pattern: '**/*.prompt.rtpl' },
+            { scheme: 'file', pattern: '**/SKILL.md' },
         ],
         synchronize: {
-            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.prompt.rtpl'),
+            fileEvents: [
+                vscode.workspace.createFileSystemWatcher('**/*.prompt.rtpl'),
+                vscode.workspace.createFileSystemWatcher('**/SKILL.md'),
+            ],
         },
     };
 
@@ -164,6 +168,32 @@ function registerCommands(context: vscode.ExtensionContext) {
             const contextArg = contextInput ? `-c '${contextInput}'` : '';
             terminal.sendText(`promptdbg render "${editor.document.uri.fsPath}" ${contextArg}`);
             terminal.show();
+        })
+    );
+
+    // Debug Skill command
+    context.subscriptions.push(
+        vscode.commands.registerCommand('promptdbg.debugSkill', async () => {
+            const editor = vscode.window.activeTextEditor;
+            if (!editor) {
+                vscode.window.showErrorMessage('No active editor');
+                return;
+            }
+
+            const skillArgs = await vscode.window.showInputBox({
+                prompt: 'Enter skill arguments ($ARGUMENTS)',
+                placeHolder: 'search query',
+            });
+
+            vscode.debug.startDebugging(undefined, {
+                type: 'promptdbg',
+                request: 'launch',
+                name: 'Debug Skill',
+                program: editor.document.uri.fsPath,
+                skillArgs: skillArgs || '',
+                templateOnly: true,
+                stopOnEntry: true,
+            });
         })
     );
 }

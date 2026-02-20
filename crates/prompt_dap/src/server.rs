@@ -1,17 +1,23 @@
 //! DAP server implementation.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use prompt_ir::{TraceStep, TraceStepKind};
-use prompt_runtime::BreakpointLocation;
+use prompt_runtime::{
+    BreakpointLocation, CommandBreakpoint, SkillExecutionConfig, SkillExecutor, SkillStepKind,
+    SkillTrace,
+};
+use prompt_template::skill_directory::SkillDirectory;
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
 use tracing::{debug, error, info};
 
 use crate::protocol::*;
-use crate::{Breakpoint, DebugSession, ExecutionState, Scope, Source, StackFrame, Thread};
+use crate::{
+    Breakpoint, DebugSession, ExecutionState, Scope, SkillDebugPhase, Source, StackFrame, Thread,
+};
 
 /// The PromptDbg debug adapter server.
 pub struct DebugServer {
@@ -213,7 +219,8 @@ impl DebugServer {
             }
 
             "scopes" => {
-                let scopes = vec![
+                let session = self.session.read().await;
+                let mut scopes = vec![
                     Scope {
                         name: "Context".to_string(),
                         variables_reference: 1,
@@ -225,6 +232,26 @@ impl DebugServer {
                         expensive: false,
                     },
                 ];
+
+                // Add skill-specific scopes
+                if session.is_skill {
+                    scopes.push(Scope {
+                        name: "Skill".to_string(),
+                        variables_reference: 3,
+                        expensive: false,
+                    });
+                    scopes.push(Scope {
+                        name: "Commands".to_string(),
+                        variables_reference: 4,
+                        expensive: false,
+                    });
+                    scopes.push(Scope {
+                        name: "References".to_string(),
+                        variables_reference: 5,
+                        expensive: false,
+                    });
+                }
+
                 responses.push(
                     serde_json::to_value(Response::success(
                         request,
@@ -373,15 +400,105 @@ impl DebugServer {
     async fn handle_launch(&self, args: LaunchArguments) -> Result<(), String> {
         let path = PathBuf::from(&args.program);
 
+        // Detect if this is a skill file
+        let is_skill = path
+            .file_name()
+            .map(|n| n.to_string_lossy() == "SKILL.md")
+            .unwrap_or(false);
+
+        if is_skill {
+            self.handle_skill_launch(&path, &args).await
+        } else {
+            self.handle_template_launch(&path, &args).await
+        }
+    }
+
+    /// Handle launching a skill file for debugging.
+    async fn handle_skill_launch(
+        &self,
+        path: &Path,
+        args: &LaunchArguments,
+    ) -> Result<(), String> {
+        // Get skill directory (parent of SKILL.md)
+        let skill_dir_path = path.parent().unwrap_or(path);
+
+        // Load skill directory
+        let skill_dir = SkillDirectory::load(skill_dir_path)
+            .map_err(|e| format!("Failed to load skill: {}", e))?;
+
+        info!(
+            "Launching skill debug session: {}",
+            skill_dir.skill_file.frontmatter.name
+        );
+
+        // Read source content
+        let content = std::fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read SKILL.md: {}", e))?;
+
+        // Configure execution
+        let config = SkillExecutionConfig {
+            arguments: args.skill_args.clone().unwrap_or_default(),
+            session_id: args.session_id.clone(),
+            working_directory: skill_dir_path.to_path_buf(),
+            enable_commands: !args.no_commands,
+            command_timeout_ms: 30000,
+            template_only: args.template_only,
+            breakpoints: vec![],
+        };
+
+        // Execute skill
+        let mut executor = SkillExecutor::new(skill_dir, config, None);
+        let result = executor
+            .execute()
+            .await
+            .map_err(|e| format!("Skill execution failed: {}", e))?;
+
+        info!(
+            "Skill executed: {} steps, {} commands, {} references",
+            result.trace.steps.len(),
+            result.commands_executed.len(),
+            result.references_loaded.len()
+        );
+
+        // Convert SkillTrace to TraceSteps for DAP
+        let trace_steps = self.skill_trace_to_dap_trace(&result.trace);
+
+        // Reload skill directory for storage in session (executor consumed it)
+        let skill_dir = SkillDirectory::load(skill_dir_path)
+            .map_err(|e| format!("Failed to reload skill: {}", e))?;
+
+        // Update session
+        let mut session = self.session.write().await;
+        session.is_skill = true;
+        session.skill_dir = Some(skill_dir);
+        session.skill_result = Some(result);
+        session.skill_phase = SkillDebugPhase::Completed;
+        session.trace = trace_steps;
+        session.source_path = Some(path.to_path_buf());
+        session.source_content = Some(content.clone());
+        session.source_lines = content.lines().map(String::from).collect();
+        session.template_only = args.template_only;
+        session.stop_on_entry = args.stop_on_entry;
+        session.state = ExecutionState::NotStarted;
+
+        Ok(())
+    }
+
+    /// Handle launching a template file for debugging.
+    async fn handle_template_launch(
+        &self,
+        path: &Path,
+        args: &LaunchArguments,
+    ) -> Result<(), String> {
         // Read source file
-        let content = std::fs::read_to_string(&path)
+        let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read file: {}", e))?;
 
         // Load context
-        let context = if let Some(ctx) = args.context {
+        let context = if let Some(ctx) = args.context.clone() {
             ctx
-        } else if let Some(ctx_file) = args.context_file {
-            let ctx_content = std::fs::read_to_string(&ctx_file)
+        } else if let Some(ref ctx_file) = args.context_file {
+            let ctx_content = std::fs::read_to_string(ctx_file)
                 .map_err(|e| format!("Failed to read context file: {}", e))?;
             serde_json::from_str(&ctx_content)
                 .map_err(|e| format!("Failed to parse context: {}", e))?
@@ -394,18 +511,22 @@ impl DebugServer {
 
         // Update session
         let mut session = self.session.write().await;
-        session.source_path = Some(path);
+        session.source_path = Some(path.to_path_buf());
         session.source_content = Some(content.clone());
         session.source_lines = source_lines.clone();
         session.context = context.clone();
         session.template_only = args.template_only;
         session.stop_on_entry = args.stop_on_entry;
         session.state = ExecutionState::NotStarted;
+        session.is_skill = false;
 
         // Try to render template immediately
         match prompt_template::render(&content, &context) {
             Ok(render_result) => {
-                info!("Template rendered successfully: {} chars", render_result.output.len());
+                info!(
+                    "Template rendered successfully: {} chars",
+                    render_result.output.len()
+                );
 
                 // Generate trace steps from render result
                 let mut trace_steps = Vec::new();
@@ -413,19 +534,20 @@ impl DebugServer {
                 // Initial step
                 trace_steps.push(
                     TraceStep::new(0, TraceStepKind::Plan)
-                        .with_explanation("Starting template evaluation")
+                        .with_explanation("Starting template evaluation"),
                 );
 
                 // Add step for each branch
                 for (i, branch) in render_result.branches_taken.iter().enumerate() {
                     trace_steps.push(
-                        TraceStep::new((i + 1) as u32, TraceStepKind::Execution)
-                            .with_explanation(format!(
+                        TraceStep::new((i + 1) as u32, TraceStepKind::Execution).with_explanation(
+                            format!(
                                 "Branch '{}': {} → {}",
                                 branch.condition,
                                 branch.evaluated_value.as_deref().unwrap_or("?"),
                                 branch.branch_executed
-                            ))
+                            ),
+                        ),
                     );
                 }
 
@@ -435,10 +557,8 @@ impl DebugServer {
                         TraceStep::new((trace_steps.len()) as u32, TraceStepKind::Execution)
                             .with_explanation(format!(
                                 "Loop 'for {} in {}': {} iterations",
-                                loop_info.variable,
-                                loop_info.collection,
-                                loop_info.iteration_count
-                            ))
+                                loop_info.variable, loop_info.collection, loop_info.iteration_count
+                            )),
                     );
                 }
 
@@ -446,7 +566,7 @@ impl DebugServer {
                 trace_steps.push(
                     TraceStep::new((trace_steps.len()) as u32, TraceStepKind::Summary)
                         .with_explanation("Template rendered successfully")
-                        .with_partial_answer(&render_result.output)
+                        .with_partial_answer(&render_result.output),
                 );
 
                 session.trace = trace_steps;
@@ -455,28 +575,72 @@ impl DebugServer {
             Err(e) => {
                 error!("Template render failed: {}", e);
                 // Create error trace
-                session.trace = vec![
-                    TraceStep::new(0, TraceStepKind::Plan)
-                        .with_explanation(format!("Template error: {}", e))
-                ];
+                session.trace = vec![TraceStep::new(0, TraceStepKind::Plan)
+                    .with_explanation(format!("Template error: {}", e))];
             }
         }
 
         Ok(())
     }
 
+    /// Convert SkillTrace to DAP TraceSteps.
+    fn skill_trace_to_dap_trace(&self, skill_trace: &SkillTrace) -> Vec<TraceStep> {
+        skill_trace
+            .steps
+            .iter()
+            .map(|step| {
+                let kind = match step.kind {
+                    SkillStepKind::Plan => TraceStepKind::Plan,
+                    SkillStepKind::Summary => TraceStepKind::Summary,
+                    _ => TraceStepKind::Execution,
+                };
+
+                let mut trace_step = TraceStep::new(step.index, kind);
+                if let Some(ref explanation) = step.explanation {
+                    trace_step = trace_step.with_explanation(explanation);
+                }
+                trace_step
+            })
+            .collect()
+    }
+
     /// Handle set breakpoints request.
     async fn handle_set_breakpoints(&self, args: SetBreakpointsArguments) -> Vec<Breakpoint> {
         let mut session = self.session.write().await;
         session.breakpoints.clear();
+        session.command_breakpoints.clear();
 
         let mut result = Vec::new();
         for (i, bp) in args.breakpoints.iter().enumerate() {
+            // Check if this line has a command (for skill files)
+            let is_command_line = if session.is_skill {
+                session
+                    .skill_dir
+                    .as_ref()
+                    .map(|sd| {
+                        sd.skill_file
+                            .command_executions
+                            .iter()
+                            .any(|cmd| cmd.range.start_line == bp.line.saturating_sub(1))
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+
+            // Add as command breakpoint if on a command line
+            if is_command_line {
+                session.command_breakpoints.push(CommandBreakpoint {
+                    command_pattern: None,
+                    line: Some(bp.line),
+                });
+            }
+
             // Create breakpoint location with optional condition
             let location = BreakpointLocation {
                 line: bp.line,
                 condition: bp.condition.clone(),
-                node_id: None, // Could be populated from IR later
+                node_id: None,
             };
             session.breakpoints.push(location);
 
@@ -484,6 +648,8 @@ impl DebugServer {
             let verified = bp.line > 0 && bp.line <= session.source_lines.len() as u32;
             let message = if !verified {
                 Some(format!("Line {} is outside source range", bp.line))
+            } else if is_command_line {
+                Some("Command breakpoint".to_string())
             } else if bp.condition.is_some() {
                 Some(format!("Conditional: {}", bp.condition.as_ref().unwrap()))
             } else {

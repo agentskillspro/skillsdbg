@@ -361,8 +361,8 @@ fn tokenize_skill_body_line(
 
     while i < chars.len() {
         // $ARGUMENTS substitution
-        if i + 9 <= chars.len() {
-            let slice: String = chars[i..i + 10.min(chars.len())].iter().collect();
+        if i + 10 <= chars.len() {
+            let slice: String = chars[i..i + 10].iter().collect();
             if slice.starts_with("$ARGUMENTS") {
                 tokens.push(make_token(
                     line_num,
@@ -378,8 +378,8 @@ fn tokenize_skill_body_line(
         }
 
         // ${CLAUDE_SESSION_ID} substitution
-        if i + 19 <= chars.len() {
-            let slice: String = chars[i..i + 20.min(chars.len())].iter().collect();
+        if i + 20 <= chars.len() {
+            let slice: String = chars[i..i + 20].iter().collect();
             if slice.starts_with("${CLAUDE_SESSION_ID}") {
                 tokens.push(make_token(
                     line_num,

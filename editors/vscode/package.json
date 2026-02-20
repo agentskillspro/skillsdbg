@@ -26,7 +26,8 @@
   "activationEvents": [
     "onLanguage:prompt",
     "onDebugResolve:promptdbg",
-    "workspaceContains:**/*.prompt.rtpl"
+    "workspaceContains:**/*.prompt.rtpl",
+    "workspaceContains:**/SKILL.md"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -35,6 +36,7 @@
         "id": "prompt",
         "aliases": ["Prompt", "prompt"],
         "extensions": [".prompt.rtpl", ".prompt"],
+        "filenames": ["SKILL.md"],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -79,6 +81,19 @@
                 "type": "boolean",
                 "description": "Stop on entry",
                 "default": true
+              },
+              "skillArgs": {
+                "type": "string",
+                "description": "Arguments for skill $ARGUMENTS substitution"
+              },
+              "sessionId": {
+                "type": "string",
+                "description": "Session ID for skill execution"
+              },
+              "noCommands": {
+                "type": "boolean",
+                "description": "Disable command execution in skills",
+                "default": false
               }
             }
           }
@@ -114,6 +129,19 @@
               "program": "^\"\\${file}\"",
               "templateOnly": true
             }
+          },
+          {
+            "label": "PromptDbg: Debug Skill",
+            "description": "Debug a SKILL.md file",
+            "body": {
+              "type": "promptdbg",
+              "request": "launch",
+              "name": "Debug Skill",
+              "program": "^\"\\${file}\"",
+              "skillArgs": "",
+              "templateOnly": true,
+              "stopOnEntry": true
+            }
           }
         ]
       }
@@ -137,6 +165,11 @@
       {
         "command": "promptdbg.render",
         "title": "Render Template",
+        "category": "PromptDbg"
+      },
+      {
+        "command": "promptdbg.debugSkill",
+        "title": "Debug Skill",
         "category": "PromptDbg"
       }
     ],

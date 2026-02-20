@@ -148,6 +148,17 @@ pub struct LaunchArguments {
     /// Stop on entry
     #[serde(default)]
     pub stop_on_entry: bool,
+
+    // Skill-specific arguments
+    /// Arguments for skill $ARGUMENTS substitution
+    #[serde(default)]
+    pub skill_args: Option<String>,
+    /// Session ID (auto-generated if not provided)
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Disable command execution in skills
+    #[serde(default)]
+    pub no_commands: bool,
 }
 
 /// Set breakpoints request arguments.

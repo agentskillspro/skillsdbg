@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use prompt_config::auto_detect_provider;
 use prompt_ir::AnalysisConfig;
-use prompt_runtime::DebugConfig;
+use prompt_runtime::{DebugConfig, SkillExecutionConfig, SkillExecutor, SkillStepKind};
 use prompt_slm::{AnalysisClient, AnalysisProvider};
 use prompt_template::skill::{parse_skill, validate_frontmatter};
 use prompt_template::skill_directory::SkillDirectory;
@@ -156,6 +156,42 @@ enum Commands {
         #[arg(short, long, default_value = "pretty")]
         format: String,
     },
+
+    /// Run a skill with arguments
+    RunSkill {
+        /// Path to the skill directory or SKILL.md file
+        path: PathBuf,
+
+        /// Arguments to pass to the skill ($ARGUMENTS substitution)
+        #[arg(short, long, default_value = "")]
+        args: String,
+
+        /// Session ID (auto-generated if not provided)
+        #[arg(long)]
+        session_id: Option<String>,
+
+        /// Disable command execution
+        #[arg(long)]
+        no_commands: bool,
+    },
+
+    /// Debug a skill with tracing
+    DebugSkill {
+        /// Path to the skill directory or SKILL.md file
+        path: PathBuf,
+
+        /// Arguments to pass to the skill
+        #[arg(short, long, default_value = "")]
+        args: String,
+
+        /// Template-only mode (no LLM call)
+        #[arg(long)]
+        template_only: bool,
+
+        /// Output format (pretty, json, trace)
+        #[arg(short, long, default_value = "pretty")]
+        format: String,
+    },
 }
 
 #[tokio::main]
@@ -206,6 +242,12 @@ async fn main() -> Result<()> {
         }
         Commands::ValidateSkill { dir, format } => {
             validate_skill(&dir, &format)
+        }
+        Commands::RunSkill { path, args, session_id, no_commands } => {
+            run_skill(&path, &args, session_id, no_commands).await
+        }
+        Commands::DebugSkill { path, args, template_only, format } => {
+            debug_skill(&path, &args, template_only, &format).await
         }
     }
 }
@@ -911,6 +953,206 @@ fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
                 println!("Summary: {} error(s), {} warning(s)", errors, warnings);
             } else {
                 println!("Summary: Skill directory is valid");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_skill(
+    path: &PathBuf,
+    args: &str,
+    session_id: Option<String>,
+    no_commands: bool,
+) -> Result<()> {
+    // Determine skill directory path
+    let skill_path = if path.is_file() {
+        path.parent().unwrap_or(path).to_path_buf()
+    } else {
+        path.clone()
+    };
+
+    // Load skill directory
+    let skill_dir = SkillDirectory::load(&skill_path)
+        .map_err(|e| anyhow::anyhow!("Failed to load skill: {}", e))?;
+
+    info!("Running skill: {}", skill_dir.skill_file.frontmatter.name);
+
+    // Get provider config (optional for template-only)
+    let provider_config = auto_detect_provider();
+    if provider_config.is_none() && !no_commands {
+        info!("No provider configured - running in template-only mode");
+    }
+
+    // Configure execution
+    let config = SkillExecutionConfig {
+        arguments: args.to_string(),
+        session_id,
+        working_directory: skill_path.clone(),
+        enable_commands: !no_commands,
+        command_timeout_ms: 30000,
+        template_only: provider_config.is_none(),
+        breakpoints: vec![],
+    };
+
+    // Execute skill
+    let mut executor = SkillExecutor::new(skill_dir, config, provider_config);
+    let result = executor.execute().await
+        .map_err(|e| anyhow::anyhow!("Skill execution failed: {}", e))?;
+
+    // Output result
+    if let Some(response) = &result.llm_response {
+        println!("{}", response);
+    } else {
+        // Template-only mode - show the final prompt
+        println!("{}", result.final_prompt);
+    }
+
+    Ok(())
+}
+
+async fn debug_skill(
+    path: &PathBuf,
+    args: &str,
+    template_only: bool,
+    format: &str,
+) -> Result<()> {
+    // Determine skill directory path
+    let skill_path = if path.is_file() {
+        path.parent().unwrap_or(path).to_path_buf()
+    } else {
+        path.clone()
+    };
+
+    // Load skill directory
+    let skill_dir = SkillDirectory::load(&skill_path)
+        .map_err(|e| anyhow::anyhow!("Failed to load skill: {}", e))?;
+
+    info!("Debugging skill: {}", skill_dir.skill_file.frontmatter.name);
+
+    // Get provider config
+    let provider_config = if template_only {
+        None
+    } else {
+        auto_detect_provider()
+    };
+
+    // Configure execution
+    let config = SkillExecutionConfig {
+        arguments: args.to_string(),
+        session_id: None,
+        working_directory: skill_path.clone(),
+        enable_commands: true,
+        command_timeout_ms: 30000,
+        template_only: template_only || provider_config.is_none(),
+        breakpoints: vec![],
+    };
+
+    // Execute skill
+    let mut executor = SkillExecutor::new(skill_dir, config, provider_config);
+    let result = executor.execute().await
+        .map_err(|e| anyhow::anyhow!("Skill execution failed: {}", e))?;
+
+    match format {
+        "json" => {
+            let output = serde_json::json!({
+                "trace": result.trace,
+                "final_prompt_length": result.final_prompt.len(),
+                "commands_executed": result.commands_executed,
+                "references_loaded": result.references_loaded,
+                "llm_response": result.llm_response,
+            });
+            println!("{}", serde_json::to_string_pretty(&output)?);
+        }
+        "trace" => {
+            println!("=== Skill Trace: {} ===", result.trace.skill_name);
+            println!("Session: {}", result.trace.session_id);
+            println!();
+
+            for step in &result.trace.steps {
+                let icon = match step.kind {
+                    SkillStepKind::Plan => "📋",
+                    SkillStepKind::ArgumentSubstitution => "📝",
+                    SkillStepKind::SessionIdSubstitution => "🔑",
+                    SkillStepKind::ReferenceLoading => "📚",
+                    SkillStepKind::CommandExecution => "⚡",
+                    SkillStepKind::PromptBuild => "🔧",
+                    SkillStepKind::LlmCall => "🤖",
+                    SkillStepKind::Summary => "✓",
+                };
+                println!("[{}] {} {:?}", step.index, icon, step.kind);
+                if let Some(explanation) = &step.explanation {
+                    println!("    {}", explanation);
+                }
+            }
+
+            println!("\n=== Status ===");
+            println!("Completed: {}", result.trace.completed);
+            println!("Commands executed: {}", result.commands_executed.len());
+            println!("References loaded: {}", result.references_loaded.len());
+            println!("Final prompt: {} chars", result.final_prompt.len());
+        }
+        _ => {
+            // Pretty format
+            println!("=== Skill: {} ===", result.trace.skill_name);
+            println!("Session: {}", result.trace.session_id);
+            println!();
+
+            // Show substitutions
+            println!("=== Execution Steps ===");
+            for step in &result.trace.steps {
+                if let Some(explanation) = &step.explanation {
+                    println!("  [{}] {:?}: {}", step.index, step.kind, explanation);
+                }
+            }
+            println!();
+
+            // Show commands executed
+            if !result.commands_executed.is_empty() {
+                println!("=== Commands Executed ({}) ===", result.commands_executed.len());
+                for cmd in &result.commands_executed {
+                    let status = if cmd.exit_code == 0 { "✓" } else { "✗" };
+                    println!("  {} `{}` ({}ms, exit {})",
+                        status, cmd.command, cmd.duration_ms, cmd.exit_code);
+                    if !cmd.stdout.is_empty() {
+                        let preview = if cmd.stdout.len() > 100 {
+                            format!("{}...", &cmd.stdout[..100])
+                        } else {
+                            cmd.stdout.clone()
+                        };
+                        println!("    stdout: {}", preview.replace('\n', "\\n"));
+                    }
+                    if !cmd.stderr.is_empty() {
+                        println!("    stderr: {}", cmd.stderr.replace('\n', "\\n"));
+                    }
+                }
+                println!();
+            }
+
+            // Show references loaded
+            if !result.references_loaded.is_empty() {
+                println!("=== References Loaded ({}) ===", result.references_loaded.len());
+                for reference in &result.references_loaded {
+                    println!("  [{}] {} ({} lines)",
+                        reference.link_text, reference.path.display(), reference.line_count);
+                }
+                println!();
+            }
+
+            // Show final prompt
+            println!("=== Final Prompt ({} chars) ===", result.final_prompt.len());
+            let preview = if result.final_prompt.len() > 500 {
+                format!("{}...\n[truncated]", &result.final_prompt[..500])
+            } else {
+                result.final_prompt.clone()
+            };
+            println!("{}", preview);
+
+            // Show LLM response if available
+            if let Some(response) = &result.llm_response {
+                println!("\n=== LLM Response ===");
+                println!("{}", response);
             }
         }
     }

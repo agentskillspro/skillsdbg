@@ -3,12 +3,60 @@
   "name": "Prompt",
   "scopeName": "source.prompt",
   "patterns": [
+    { "include": "#frontmatter" },
     { "include": "#annotations" },
     { "include": "#control-blocks" },
     { "include": "#variable-interpolation" },
+    { "include": "#skill-substitutions" },
+    { "include": "#command-execution" },
     { "include": "#comments" }
   ],
   "repository": {
+    "frontmatter": {
+      "name": "meta.frontmatter.skill",
+      "begin": "\\A---$",
+      "end": "^---$",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.frontmatter.begin.prompt" }
+      },
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.frontmatter.end.prompt" }
+      },
+      "patterns": [
+        {
+          "name": "entity.name.tag.yaml.prompt",
+          "match": "^\\s*([a-zA-Z_][a-zA-Z0-9_-]*)\\s*:"
+        },
+        {
+          "name": "string.unquoted.yaml.prompt",
+          "match": ":\\s*(.+)$"
+        }
+      ]
+    },
+    "skill-substitutions": {
+      "patterns": [
+        {
+          "name": "variable.other.skill-arguments.prompt",
+          "match": "\\$ARGUMENTS"
+        },
+        {
+          "name": "variable.other.session-id.prompt",
+          "match": "\\$\\{CLAUDE_SESSION_ID\\}"
+        }
+      ]
+    },
+    "command-execution": {
+      "patterns": [
+        {
+          "name": "meta.command-execution.prompt",
+          "match": "`!([^`]+)`",
+          "captures": {
+            "0": { "name": "markup.inline.raw.command.prompt" },
+            "1": { "name": "string.other.command.prompt" }
+          }
+        }
+      ]
+    },
     "annotations": {
       "patterns": [
         {
