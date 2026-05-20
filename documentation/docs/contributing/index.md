@@ -25,7 +25,7 @@ Thank you for your interest in contributing to PromptDbg! Whether you are fixing
 
 !!! tip "First-time contributor?"
 
-    Look for issues labeled [`good first issue`](https://github.com/example/promptdbg/labels/good%20first%20issue) -- these are specifically curated for newcomers to the project.
+    Look for issues labeled [`good first issue`](https://github.com/skelf-research/lmdbg/labels/good%20first%20issue) -- these are specifically curated for newcomers to the project.
 
 1. Read the [Development Setup](setup.md) guide to get your environment running
 2. Review the [Code Style](code-style.md) guidelines
@@ -51,8 +51,8 @@ We follow the [Contributor Covenant v2.1](https://www.contributor-covenant.org/v
 
 ## Communication Channels
 
-- **Questions** -- Open a [GitHub Discussion](https://github.com/example/promptdbg/discussions)
-- **Bug Reports** -- File a [GitHub Issue](https://github.com/example/promptdbg/issues) with reproduction steps
+- **Questions** -- Open a [GitHub Discussion](https://github.com/skelf-research/lmdbg/discussions)
+- **Bug Reports** -- File a [GitHub Issue](https://github.com/skelf-research/lmdbg/issues) with reproduction steps
 - **Security Issues** -- Email `security@example.com` (do **not** open public issues for security vulnerabilities)
 
 ---

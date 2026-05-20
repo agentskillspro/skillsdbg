@@ -41,8 +41,8 @@ This guide walks you through setting up a local development environment for Prom
 ### Clone the repository
 
 ```bash
-git clone https://github.com/example/promptdbg.git
-cd promptdbg
+git clone https://github.com/skelf-research/lmdbg.git
+cd lmdbg
 ```
 
 ### Build all crates
@@ -60,7 +60,7 @@ cargo test
 ### Build the VS Code extension
 
 ```bash
-cd vscode-promptdbg
+cd editors/vscode
 npm install
 npm run compile
 ```
@@ -84,7 +84,7 @@ promptdbg/
 │   ├── prompt_dap/          # Debug Adapter Protocol implementation
 │   ├── prompt_config/       # Configuration resolution and validation
 │   └── prompt_tests/        # CLI and test utilities
-├── vscode-promptdbg/        # VS Code extension (TypeScript)
+├── editors/vscode/        # VS Code extension (TypeScript)
 ├── docs/                    # Source documentation
 ├── tests/                   # Integration tests
 ├── Cargo.toml               # Workspace manifest
@@ -133,7 +133,7 @@ cargo run --release --bin promptdbg
 
 ### Launch the Extension Development Host
 
-1. Open the `vscode-promptdbg/` directory in VS Code
+1. Open the `editors/vscode/` directory in VS Code
 2. Press ++f5++ to launch the Extension Development Host
 3. In the new VS Code window, open a `.prompt.rtpl` file
 4. Verify LSP features are active (syntax highlighting, diagnostics, outline)
@@ -145,7 +145,7 @@ cargo run --release --bin promptdbg
     Automatically recompile on changes:
 
     ```bash
-    cd vscode-promptdbg
+    cd editors/vscode
     npm run watch
     ```
 
@@ -154,7 +154,7 @@ cargo run --release --bin promptdbg
     Build once:
 
     ```bash
-    cd vscode-promptdbg
+    cd editors/vscode
     npm run compile
     ```
 
@@ -163,7 +163,7 @@ cargo run --release --bin promptdbg
     Execute the extension test suite:
 
     ```bash
-    cd vscode-promptdbg
+    cd editors/vscode
     npm test
     ```
 

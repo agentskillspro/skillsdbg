@@ -132,7 +132,7 @@ Multi-provider support, performance optimization, and release tooling.
 ### How to Influence the Roadmap
 
 - **Vote on issues** -- Use thumbs-up reactions on GitHub issues to signal interest
-- **Open discussions** -- Start a [GitHub Discussion](https://github.com/example/promptdbg/discussions) for new feature ideas
+- **Open discussions** -- Start a [GitHub Discussion](https://github.com/skelf-research/lmdbg/discussions) for new feature ideas
 - **Contribute** -- The best way to ensure a feature ships is to submit a PR
 
 ---

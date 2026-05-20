@@ -36,8 +36,8 @@ Before installing PromptDbg, ensure you have the following:
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/example/promptdbg.git
-cd promptdbg
+git clone https://github.com/skelf-research/lmdbg.git
+cd lmdbg
 ```
 
 ### 2. Build in Release Mode

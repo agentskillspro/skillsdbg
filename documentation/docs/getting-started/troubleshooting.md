@@ -443,7 +443,7 @@ Solutions for common issues you may encounter when using PromptDbg. Each section
     PROMPTDBG_LOG_LEVEL=debug promptdbg run prompt.rtpl --verbose 2> debug.log
     ```
 
-    Open an issue at [github.com/example/promptdbg/issues](https://github.com/example/promptdbg/issues) with the debug log attached.
+    Open an issue at [github.com/skelf-research/lmdbg/issues](https://github.com/skelf-research/lmdbg/issues) with the debug log attached.
 
 ---
 

@@ -74,9 +74,85 @@ jobs:
             ${{ matrix.asset_name }}.tar.gz
             ${{ matrix.asset_name }}.zip
 
+  # Publish all workspace crates to crates.io via OIDC trusted publishing.
+  # Requires a trusted publisher to be configured for each crate on crates.io
+  # pointing at this repository + workflow file. No long-lived token needed.
+  publish-crates:
+    name: Publish to crates.io
+    needs: [build-binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Exchange OIDC token for crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          # Topological order: leaf crates first, then dependents.
+          # `prompt_tests` is internal (publish = false) and excluded.
+          crates=(
+            prompt_ir
+            prompt_config
+            prompt_template
+            prompt_slm
+            prompt_runtime
+            prompt_lsp
+            prompt_dap
+            promptdbg
+          )
+          for c in "${crates[@]}"; do
+            echo "::group::Publishing $c"
+            cargo publish -p "$c"
+            # Give the sparse index time to refresh before the next dependent publishes.
+            sleep 30
+            echo "::endgroup::"
+          done
+
+  # Build and publish the VS Code extension package to npm with build provenance.
+  # Uses npm trusted publishing (OIDC) — configure the trusted publisher on
+  # npmjs.com for this repo + workflow + environment so no NPM_TOKEN is needed.
+  publish-npm:
+    name: Publish VS Code extension to npm
+    needs: [build-binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile TypeScript
+        run: npm run compile
+
+      - name: Publish with provenance
+        run: npm publish --provenance --access public
+
   create-release:
     name: Create Release
-    needs: [build-binaries]
+    needs: [build-binaries, publish-crates, publish-npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

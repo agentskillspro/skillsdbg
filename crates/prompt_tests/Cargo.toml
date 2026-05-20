@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Integration and regression tests for PromptDbg"
+publish = false
 
 [dependencies]
 prompt_ir = { workspace = true }

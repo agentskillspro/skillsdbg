@@ -49,7 +49,7 @@ PromptDbg treats LLM prompts as first-class programs. Edit structured `.prompt.r
 ### 1. Install
 
 ```bash
-git clone https://github.com/example/promptdbg.git
+git clone https://github.com/skelf-research/lmdbg.git
 cd promptdbg && cargo build --release
 export PATH="$PATH:$(pwd)/target/release"
 ```

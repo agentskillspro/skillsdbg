@@ -102,7 +102,7 @@ pub fn render(template: &str, ctx: &Context) -> Result<String, TemplateError> {
 ### Formatting and Linting
 
 ```bash
-cd vscode-promptdbg
+cd editors/vscode
 
 # Run linter
 npm run lint

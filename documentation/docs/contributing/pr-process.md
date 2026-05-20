@@ -23,7 +23,7 @@ Follow these steps before opening a pull request:
 ```bash
 # Fork the repository on GitHub, then clone your fork
 git clone https://github.com/YOUR_USERNAME/promptdbg.git
-cd promptdbg
+cd lmdbg
 
 # Create a feature branch from main
 git checkout -b feat/your-feature-name main
@@ -63,7 +63,7 @@ cargo clippy -- -D warnings
 cargo test
 
 # For VS Code extension changes
-cd vscode-promptdbg && npm run lint && npm test
+cd editors/vscode && npm run lint && npm test
 ```
 
 !!! failure "All checks must pass"

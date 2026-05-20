@@ -2,8 +2,8 @@ site_name: PromptDbg
 site_url: https://promptdbg.dev/docs
 site_description: Debug your LLM prompts like code - with breakpoints, traces, and analysis
 site_author: PromptDbg Team
-repo_url: https://github.com/example/promptdbg
-repo_name: example/promptdbg
+repo_url: https://github.com/skelf-research/lmdbg
+repo_name: skelf-research/lmdbg
 edit_uri: edit/main/documentation/docs/
 
 theme:
@@ -83,8 +83,8 @@ markdown_extensions:
   - pymdownx.keys
   - pymdownx.magiclink:
       repo_url_shorthand: true
-      user: example
-      repo: promptdbg
+      user: skelf-research
+      repo: lmdbg
   - pymdownx.mark
   - pymdownx.smartsymbols
   - pymdownx.superfences:
@@ -105,7 +105,7 @@ markdown_extensions:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/example/promptdbg
+      link: https://github.com/skelf-research/lmdbg
 
 extra_css:
   - stylesheets/extra.css
@@ -197,6 +197,10 @@ nav:
     - promptdbg config: cli/config.md
     - promptdbg lsp: cli/lsp.md
     - promptdbg dap: cli/dap.md
+    - promptdbg analyze-skill: cli/analyze-skill.md
+    - promptdbg validate-skill: cli/validate-skill.md
+    - promptdbg run-skill: cli/run-skill.md
+    - promptdbg debug-skill: cli/debug-skill.md
     - Global Options: cli/global-options.md
   - Architecture:
     - architecture/index.md

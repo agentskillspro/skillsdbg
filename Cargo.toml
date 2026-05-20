@@ -16,7 +16,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/example/promptdbg"
+repository = "https://github.com/skelf-research/lmdbg"
 
 [workspace.dependencies]
 # Serialization
@@ -52,12 +52,12 @@ clap = { version = "4.0", features = ["derive"] }
 # Testing
 pretty_assertions = "1.0"
 
-# Internal crates
-prompt_ir = { path = "crates/prompt_ir" }
-prompt_config = { path = "crates/prompt_config" }
-prompt_template = { path = "crates/prompt_template" }
-prompt_slm = { path = "crates/prompt_slm" }
-prompt_runtime = { path = "crates/prompt_runtime" }
-prompt_lsp = { path = "crates/prompt_lsp" }
-prompt_dap = { path = "crates/prompt_dap" }
-prompt_tests = { path = "crates/prompt_tests" }
+# Internal crates (path + version so `cargo publish` rewrites deps correctly)
+prompt_ir = { path = "crates/prompt_ir", version = "0.1.0" }
+prompt_config = { path = "crates/prompt_config", version = "0.1.0" }
+prompt_template = { path = "crates/prompt_template", version = "0.1.0" }
+prompt_slm = { path = "crates/prompt_slm", version = "0.1.0" }
+prompt_runtime = { path = "crates/prompt_runtime", version = "0.1.0" }
+prompt_lsp = { path = "crates/prompt_lsp", version = "0.1.0" }
+prompt_dap = { path = "crates/prompt_dap", version = "0.1.0" }
+prompt_tests = { path = "crates/prompt_tests", version = "0.1.0" }
