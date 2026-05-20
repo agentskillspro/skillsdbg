@@ -94,12 +94,11 @@ impl SkillDirectory {
         }
 
         // Read and parse SKILL.md
-        let skill_content = fs::read_to_string(&skill_path).map_err(|e| {
-            SkillDirectoryError::IoError {
+        let skill_content =
+            fs::read_to_string(&skill_path).map_err(|e| SkillDirectoryError::IoError {
                 path: skill_path.clone(),
                 source: e,
-            }
-        })?;
+            })?;
         let skill_file = parse_skill(&skill_content)?;
 
         // Scan for references (*.md files in root and references/)
@@ -755,7 +754,9 @@ See [broken link](nonexistent.md) for details.
         let skill_dir = SkillDirectory::load(dir.path()).unwrap();
         let diagnostics = skill_dir.validate();
 
-        assert!(diagnostics.iter().any(|d| d.code == "skill/broken-reference"));
+        assert!(diagnostics
+            .iter()
+            .any(|d| d.code == "skill/broken-reference"));
     }
 
     #[test]
@@ -775,7 +776,11 @@ No references here.
         .unwrap();
 
         // Create an unreferenced file
-        fs::write(dir.path().join("orphaned.md"), "# Orphaned\n\nNot referenced.").unwrap();
+        fs::write(
+            dir.path().join("orphaned.md"),
+            "# Orphaned\n\nNot referenced.",
+        )
+        .unwrap();
 
         let skill_dir = SkillDirectory::load(dir.path()).unwrap();
         let diagnostics = skill_dir.validate();

@@ -258,11 +258,20 @@ fn parse_annotation_line(content: &str, line: u32) -> Option<Annotation> {
     let (kind, id) = if parts[0].starts_with("rule") || parts[0].starts_with("RULE") {
         (AnnotationKind::Rule, parts.get(1).map(|s| s.to_string()))
     } else if parts[0].starts_with("condition") || parts[0].starts_with("CONDITION") {
-        (AnnotationKind::Condition, parts.get(1).map(|s| s.to_string()))
+        (
+            AnnotationKind::Condition,
+            parts.get(1).map(|s| s.to_string()),
+        )
     } else if parts[0].starts_with("breakpoint") || parts[0].starts_with("BREAKPOINT") {
-        (AnnotationKind::Breakpoint, parts.get(1).map(|s| s.to_string()))
+        (
+            AnnotationKind::Breakpoint,
+            parts.get(1).map(|s| s.to_string()),
+        )
     } else if parts[0].starts_with("provider") {
-        (AnnotationKind::Provider, parts.get(1).map(|s| s.to_string()))
+        (
+            AnnotationKind::Provider,
+            parts.get(1).map(|s| s.to_string()),
+        )
     } else {
         return None;
     };
@@ -285,7 +294,11 @@ fn parse_annotation_line(content: &str, line: u32) -> Option<Annotation> {
     })
 }
 
-fn interpolate_variables(line: &str, ctx: &mut RenderContext, line_num: u32) -> Result<String, TemplateError> {
+fn interpolate_variables(
+    line: &str,
+    ctx: &mut RenderContext,
+    line_num: u32,
+) -> Result<String, TemplateError> {
     let mut result = String::new();
     let mut chars = line.chars().peekable();
     let mut column: u32 = 0;
@@ -565,18 +578,27 @@ fn evaluate_condition(condition: &str, context: &Value) -> (bool, String) {
         let left_val = get_condition_value(left.trim(), context);
         let right_val = get_condition_value(right.trim(), context);
         let result = left_val == right_val;
-        return (result, format!("{} == {} → {}", left_val, right_val, result));
+        return (
+            result,
+            format!("{} == {} → {}", left_val, right_val, result),
+        );
     }
 
     if let Some((left, right)) = condition.split_once("!=") {
         let left_val = get_condition_value(left.trim(), context);
         let right_val = get_condition_value(right.trim(), context);
         let result = left_val != right_val;
-        return (result, format!("{} != {} → {}", left_val, right_val, result));
+        return (
+            result,
+            format!("{} != {} → {}", left_val, right_val, result),
+        );
     }
 
     // Handle negation
-    if let Some(inner) = condition.strip_prefix("not ").or_else(|| condition.strip_prefix("!")) {
+    if let Some(inner) = condition
+        .strip_prefix("not ")
+        .or_else(|| condition.strip_prefix("!"))
+    {
         let (inner_result, _) = evaluate_condition(inner.trim(), context);
         let result = !inner_result;
         return (result, format!("not {} → {}", inner.trim(), result));
@@ -592,7 +614,10 @@ fn evaluate_condition(condition: &str, context: &Value) -> (bool, String) {
             Value::Array(a) => !a.is_empty(),
             Value::Object(o) => !o.is_empty(),
         };
-        (result, format!("{} = {} → {}", condition, format_value(value), result))
+        (
+            result,
+            format!("{} = {} → {}", condition, format_value(value), result),
+        )
     } else {
         (false, format!("{} = undefined → false", condition))
     }
@@ -600,8 +625,10 @@ fn evaluate_condition(condition: &str, context: &Value) -> (bool, String) {
 
 fn get_condition_value(expr: &str, context: &Value) -> String {
     // Check if it's a string literal
-    if (expr.starts_with('"') && expr.ends_with('"')) || (expr.starts_with('\'') && expr.ends_with('\'')) {
-        return expr[1..expr.len()-1].to_string();
+    if (expr.starts_with('"') && expr.ends_with('"'))
+        || (expr.starts_with('\'') && expr.ends_with('\''))
+    {
+        return expr[1..expr.len() - 1].to_string();
     }
 
     // Check if it's a number
@@ -698,7 +725,11 @@ mod tests {
         let context = json!({ "status": "active" });
         let result = render(template, &context).unwrap();
         assert!(result.output.contains("Active!"));
-        assert!(result.branches_taken[0].evaluated_value.as_ref().unwrap().contains("=="));
+        assert!(result.branches_taken[0]
+            .evaluated_value
+            .as_ref()
+            .unwrap()
+            .contains("=="));
     }
 
     #[test]
@@ -793,7 +824,11 @@ Feature enabled
         let result = render(template, &ctx).unwrap();
         assert!(result.output.contains("Feature enabled"));
         assert!(result.branches_taken[0].taken);
-        assert!(result.branches_taken[0].evaluated_value.as_ref().unwrap().contains("not"));
+        assert!(result.branches_taken[0]
+            .evaluated_value
+            .as_ref()
+            .unwrap()
+            .contains("not"));
 
         let ctx = json!({ "disabled": true });
         let result = render(template, &ctx).unwrap();
@@ -825,7 +860,11 @@ Service running
         let ctx = json!({ "status": "active" });
         let result = render(template, &ctx).unwrap();
         assert!(result.output.contains("Service running"));
-        assert!(result.branches_taken[0].evaluated_value.as_ref().unwrap().contains("!="));
+        assert!(result.branches_taken[0]
+            .evaluated_value
+            .as_ref()
+            .unwrap()
+            .contains("!="));
 
         let ctx = json!({ "status": "inactive" });
         let result = render(template, &ctx).unwrap();
@@ -846,7 +885,11 @@ Fallback content
         assert!(result.output.contains("Fallback content"));
         assert!(!result.branches_taken[0].taken);
         assert_eq!(result.branches_taken[0].branch_executed, "else");
-        assert!(result.branches_taken[0].evaluated_value.as_ref().unwrap().contains("undefined"));
+        assert!(result.branches_taken[0]
+            .evaluated_value
+            .as_ref()
+            .unwrap()
+            .contains("undefined"));
     }
 
     #[test]
@@ -982,9 +1025,9 @@ Group: {{ group.name }}
         assert!(result.output.contains("[URGENT] Deploy"));
         // 3 branches (one per loop iteration)
         assert_eq!(result.branches_taken.len(), 3);
-        assert!(result.branches_taken[0].taken);  // urgent
+        assert!(result.branches_taken[0].taken); // urgent
         assert!(!result.branches_taken[1].taken); // not urgent
-        assert!(result.branches_taken[2].taken);  // urgent
+        assert!(result.branches_taken[2].taken); // urgent
     }
 
     #[test]
@@ -1037,7 +1080,13 @@ Null: {{ null_val }}"#;
         let result = render(template, &ctx).unwrap();
         assert_eq!(result.variable_accesses.len(), 4);
 
-        let find_access = |name: &str| result.variable_accesses.iter().find(|v| v.name == name).unwrap();
+        let find_access = |name: &str| {
+            result
+                .variable_accesses
+                .iter()
+                .find(|v| v.name == name)
+                .unwrap()
+        };
         assert_eq!(find_access("s").value_type, "string");
         assert_eq!(find_access("n").value_type, "number");
         assert_eq!(find_access("b").value_type, "boolean");
@@ -1157,7 +1206,9 @@ Best regards"#;
 
         let result = render(template, &ctx).unwrap();
         assert!(result.output.contains("Hello Alice"));
-        assert!(result.output.contains("Thank you for being a premium member"));
+        assert!(result
+            .output
+            .contains("Thank you for being a premium member"));
         assert!(result.output.contains("[!] Review PR"));
         assert!(result.output.contains("- Update docs"));
         assert!(result.output.contains("[!] Fix bug"));

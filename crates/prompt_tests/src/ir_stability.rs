@@ -50,7 +50,8 @@ mod tests {
     /// Verify that conditional blocks create appropriate structure.
     #[test]
     fn test_conditional_block_detection() {
-        let result = prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_vip()).unwrap();
+        let result =
+            prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_vip()).unwrap();
 
         // Should have taken the VIP branch
         assert_eq!(result.branches_taken.len(), 1);

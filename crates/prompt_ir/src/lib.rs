@@ -6,7 +6,6 @@
 //! - `PromptTrace` - Runtime execution traces
 //! - Diagnostics, test cases, and breakpoint suggestions
 
-
 // Re-export all types at crate root
 mod config;
 mod diagnostic;

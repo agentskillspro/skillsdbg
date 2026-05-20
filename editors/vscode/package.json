@@ -6,7 +6,7 @@
   "publisher": "promptdbg",
   "repository": {
     "type": "git",
-    "url": "https://github.com/example/promptdbg"
+    "url": "https://github.com/skelf-research/lmdbg"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -204,7 +204,8 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "lint": "eslint src --ext ts",
-    "test": "node ./out/test/runTest.js"
+    "test": "node ./out/test/runTest.js",
+    "package": "npx --yes @vscode/vsce package"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

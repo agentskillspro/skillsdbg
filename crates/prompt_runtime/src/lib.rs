@@ -37,7 +37,11 @@ pub use telemetry::{
 #[derive(Error, Debug)]
 pub enum RuntimeError {
     #[error("Template error at line {line}: {message}")]
-    TemplateErrorAt { line: u32, column: u32, message: String },
+    TemplateErrorAt {
+        line: u32,
+        column: u32,
+        message: String,
+    },
 
     #[error("Template error: {0}")]
     TemplateError(#[from] prompt_template::TemplateError),
@@ -76,11 +80,16 @@ impl RuntimeError {
         } else {
             "Check the provider's API documentation for details."
         };
-        Self::ProviderError { message: msg, hint: hint.to_string() }
+        Self::ProviderError {
+            message: msg,
+            hint: hint.to_string(),
+        }
     }
 
     pub fn connection_error(message: impl Into<String>) -> Self {
-        Self::ConnectionError { message: message.into() }
+        Self::ConnectionError {
+            message: message.into(),
+        }
     }
 }
 
@@ -112,7 +121,11 @@ pub struct BreakpointLocation {
 
 impl BreakpointLocation {
     pub fn at_line(line: u32) -> Self {
-        Self { line, condition: None, node_id: None }
+        Self {
+            line,
+            condition: None,
+            node_id: None,
+        }
     }
 
     pub fn with_condition(mut self, condition: impl Into<String>) -> Self {
@@ -219,7 +232,8 @@ pub async fn execute_with_details(
     // Add trace steps for each branch decision
     for branch in render_result.branches_taken.iter() {
         let step_idx = (trace.steps.len()) as u32;
-        let node_ids = line_node_map.get(&(branch.condition_line + 1))
+        let node_ids = line_node_map
+            .get(&(branch.condition_line + 1))
             .cloned()
             .unwrap_or_default();
 
@@ -235,7 +249,11 @@ pub async fn execute_with_details(
         );
 
         // Check for breakpoints on this line
-        if let Some(bp) = check_breakpoint(branch.condition_line + 1, &debug_config.breakpoints, &debug_config.context) {
+        if let Some(bp) = check_breakpoint(
+            branch.condition_line + 1,
+            &debug_config.breakpoints,
+            &debug_config.context,
+        ) {
             breakpoints_hit.push(BreakpointHit {
                 location: bp.clone(),
                 step_index: trace.steps.len() - 1,
@@ -248,13 +266,10 @@ pub async fn execute_with_details(
     for loop_info in &render_result.loop_iterations {
         let step_idx = (trace.steps.len()) as u32;
         trace.add_step(
-            TraceStep::new(step_idx, TraceStepKind::Execution)
-                .with_explanation(format!(
-                    "Loop 'for {} in {}': {} iterations",
-                    loop_info.variable,
-                    loop_info.collection,
-                    loop_info.iteration_count
-                )),
+            TraceStep::new(step_idx, TraceStepKind::Execution).with_explanation(format!(
+                "Loop 'for {} in {}': {} iterations",
+                loop_info.variable, loop_info.collection, loop_info.iteration_count
+            )),
         );
     }
 
@@ -284,12 +299,10 @@ pub async fn execute_with_details(
 
     let llm_step_idx = (trace.steps.len()) as u32;
     trace.add_step(
-        TraceStep::new(llm_step_idx, TraceStepKind::Execution)
-            .with_explanation(format!(
-                "Sending to {} ({})",
-                provider_config.provider,
-                provider_config.model
-            )),
+        TraceStep::new(llm_step_idx, TraceStepKind::Execution).with_explanation(format!(
+            "Sending to {} ({})",
+            provider_config.provider, provider_config.model
+        )),
     );
 
     let response = client.complete(&render_result.output).await?;
@@ -394,10 +407,7 @@ fn extract_variables(context: &Value) -> HashMap<String, Value> {
 }
 
 /// Execute template only (no LLM call).
-pub fn execute_template_only(
-    content: &str,
-    context: &Value,
-) -> RuntimeResult<RenderResult> {
+pub fn execute_template_only(content: &str, context: &Value) -> RuntimeResult<RenderResult> {
     Ok(prompt_template::render(content, context)?)
 }
 
@@ -466,6 +476,16 @@ impl StepwiseExecutor {
         self.current_step
     }
 
+    /// Get the IR being executed.
+    pub fn ir(&self) -> &PromptIR {
+        &self.ir
+    }
+
+    /// Get the mapping from source lines to IR node IDs at that line.
+    pub fn line_node_map(&self) -> &HashMap<u32, Vec<String>> {
+        &self.line_node_map
+    }
+
     /// Get the current trace.
     pub fn trace(&self) -> &PromptTrace {
         &self.trace
@@ -493,7 +513,10 @@ impl StepwiseExecutor {
     /// Check if current line has a breakpoint.
     pub fn has_breakpoint_at_current(&self) -> bool {
         let line = self.current_line();
-        self.debug_config.breakpoints.iter().any(|bp| bp.line == line)
+        self.debug_config
+            .breakpoints
+            .iter()
+            .any(|bp| bp.line == line)
     }
 
     /// Step to the next execution point.
@@ -503,12 +526,8 @@ impl StepwiseExecutor {
                 self.start().await?;
                 Ok(true)
             }
-            ExecutorState::Paused { .. } | ExecutorState::Running => {
-                self.advance().await
-            }
-            ExecutorState::Completed | ExecutorState::Failed { .. } => {
-                Ok(false)
-            }
+            ExecutorState::Paused { .. } | ExecutorState::Running => self.advance().await,
+            ExecutorState::Completed | ExecutorState::Failed { .. } => Ok(false),
         }
     }
 
@@ -536,8 +555,7 @@ impl StepwiseExecutor {
 
         // Add initial step
         self.trace.add_step(
-            TraceStep::new(0, TraceStepKind::Plan)
-                .with_explanation("Starting execution"),
+            TraceStep::new(0, TraceStepKind::Plan).with_explanation("Starting execution"),
         );
 
         // Render template
@@ -552,7 +570,9 @@ impl StepwiseExecutor {
                 self.current_step = 1;
             }
             Err(e) => {
-                self.state = ExecutorState::Failed { error: e.to_string() };
+                self.state = ExecutorState::Failed {
+                    error: e.to_string(),
+                };
                 return Err(e.into());
             }
         }
@@ -572,12 +592,10 @@ impl StepwiseExecutor {
         if self.current_step == 2 && !self.debug_config.template_only {
             if let Some(render) = &self.render_result {
                 self.trace.add_step(
-                    TraceStep::new(2, TraceStepKind::Execution)
-                        .with_explanation(format!(
-                            "Calling {} ({})",
-                            self.provider_config.provider,
-                            self.provider_config.model
-                        )),
+                    TraceStep::new(2, TraceStepKind::Execution).with_explanation(format!(
+                        "Calling {} ({})",
+                        self.provider_config.provider, self.provider_config.model
+                    )),
                 );
 
                 let client = provider::create_client(&self.provider_config)?;
@@ -593,7 +611,9 @@ impl StepwiseExecutor {
                         return Ok(false);
                     }
                     Err(e) => {
-                        self.state = ExecutorState::Failed { error: e.to_string() };
+                        self.state = ExecutorState::Failed {
+                            error: e.to_string(),
+                        };
                         return Err(e);
                     }
                 }
@@ -622,12 +642,20 @@ impl StepwiseExecutor {
 
         // Add render info if available
         if let Some(render) = &self.render_result {
-            vars.insert("_rendered_output".to_string(),
-                Value::String(render.output.clone()));
-            vars.insert("_variables_used".to_string(),
-                Value::Array(render.variables_used.iter()
-                    .map(|v| Value::String(v.clone()))
-                    .collect()));
+            vars.insert(
+                "_rendered_output".to_string(),
+                Value::String(render.output.clone()),
+            );
+            vars.insert(
+                "_variables_used".to_string(),
+                Value::Array(
+                    render
+                        .variables_used
+                        .iter()
+                        .map(|v| Value::String(v.clone()))
+                        .collect(),
+                ),
+            );
         }
 
         vars

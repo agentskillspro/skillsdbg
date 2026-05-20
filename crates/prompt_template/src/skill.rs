@@ -165,7 +165,7 @@ pub fn detect_document_kind(filename: &str, content: &str) -> DocumentKind {
     // Check for YAML frontmatter (could be a skill in a non-standard location)
     if content.trim_start().starts_with("---") {
         // Try to parse as skill frontmatter
-        if let Ok(_) = extract_frontmatter(content) {
+        if extract_frontmatter(content).is_ok() {
             return DocumentKind::Skill;
         }
     }
@@ -250,7 +250,11 @@ pub fn extract_frontmatter(
 }
 
 /// Find all occurrences of a substitution pattern in the body.
-fn find_substitutions(body: &str, pattern: &str, body_start_line: u32) -> Vec<SubstitutionLocation> {
+fn find_substitutions(
+    body: &str,
+    pattern: &str,
+    body_start_line: u32,
+) -> Vec<SubstitutionLocation> {
     let mut locations = Vec::new();
 
     for (line_idx, line) in body.lines().enumerate() {
@@ -292,7 +296,7 @@ fn find_command_executions(body: &str, body_start_line: u32) -> Vec<CommandExecu
                 let mut command = String::new();
                 let mut found_close = false;
 
-                while let Some(c) = chars.next() {
+                for c in chars.by_ref() {
                     col += 1;
                     if c == '`' {
                         found_close = true;
@@ -407,7 +411,10 @@ pub fn validate_frontmatter(skill: &ParsedSkill) -> Vec<FrontmatterDiagnostic> {
         });
     } else if fm.name.len() > 64 {
         diagnostics.push(FrontmatterDiagnostic {
-            message: format!("Field 'name' exceeds 64 characters ({} chars)", fm.name.len()),
+            message: format!(
+                "Field 'name' exceeds 64 characters ({} chars)",
+                fm.name.len()
+            ),
             code: "skill/frontmatter-name-too-long".to_string(),
             severity: DiagnosticSeverity::Warning,
             range: skill.frontmatter_range,
@@ -566,8 +573,14 @@ Review the code at $ARGUMENTS."#;
 
         let skill = parse_skill(content).unwrap();
         assert_eq!(skill.frontmatter.name, "code-review");
-        assert_eq!(skill.frontmatter.description, "Review code for quality issues");
-        assert_eq!(skill.frontmatter.allowed_tools, vec!["Read", "Grep", "Glob"]);
+        assert_eq!(
+            skill.frontmatter.description,
+            "Review code for quality issues"
+        );
+        assert_eq!(
+            skill.frontmatter.allowed_tools,
+            vec!["Read", "Grep", "Glob"]
+        );
         assert_eq!(
             skill.frontmatter.argument_hint,
             Some("[file-or-pr]".to_string())
@@ -621,7 +634,10 @@ Also check [examples](resources/examples/sample.md)."#;
         assert_eq!(skill.markdown_links[0].text, "API docs");
         assert_eq!(skill.markdown_links[0].target, "references/api.md");
         assert_eq!(skill.markdown_links[1].text, "examples");
-        assert_eq!(skill.markdown_links[1].target, "resources/examples/sample.md");
+        assert_eq!(
+            skill.markdown_links[1].target,
+            "resources/examples/sample.md"
+        );
     }
 
     #[test]

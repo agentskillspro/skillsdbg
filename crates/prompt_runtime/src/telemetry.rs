@@ -132,28 +132,51 @@ impl MetricsCollector {
     }
 
     /// Record a successful template render.
-    pub fn record_template_success(&self, duration: Duration, variables: &[String], branches: &[String]) {
-        self.counters.template_renders.fetch_add(1, Ordering::Relaxed);
-        self.counters.template_successes.fetch_add(1, Ordering::Relaxed);
+    pub fn record_template_success(
+        &self,
+        duration: Duration,
+        variables: &[String],
+        branches: &[String],
+    ) {
+        self.counters
+            .template_renders
+            .fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .template_successes
+            .fetch_add(1, Ordering::Relaxed);
 
         let mut metrics = self.template_metrics.write().unwrap();
         metrics.total_renders += 1;
         metrics.successful_renders += 1;
         let count = metrics.total_renders;
-        update_average(&mut metrics.avg_render_time_ms, count, duration.as_millis() as f64);
+        update_average(
+            &mut metrics.avg_render_time_ms,
+            count,
+            duration.as_millis() as f64,
+        );
 
         for var in variables {
-            *metrics.variable_access_counts.entry(var.clone()).or_insert(0) += 1;
+            *metrics
+                .variable_access_counts
+                .entry(var.clone())
+                .or_insert(0) += 1;
         }
         for branch in branches {
-            *metrics.branch_taken_counts.entry(branch.clone()).or_insert(0) += 1;
+            *metrics
+                .branch_taken_counts
+                .entry(branch.clone())
+                .or_insert(0) += 1;
         }
     }
 
     /// Record a failed template render.
     pub fn record_template_failure(&self, _error: &str) {
-        self.counters.template_renders.fetch_add(1, Ordering::Relaxed);
-        self.counters.template_failures.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .template_renders
+            .fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .template_failures
+            .fetch_add(1, Ordering::Relaxed);
 
         let mut metrics = self.template_metrics.write().unwrap();
         metrics.total_renders += 1;
@@ -163,29 +186,43 @@ impl MetricsCollector {
     /// Record a successful provider call.
     pub fn record_provider_success(&self, provider: &str, duration: Duration, tokens_used: u64) {
         self.counters.provider_calls.fetch_add(1, Ordering::Relaxed);
-        self.counters.provider_successes.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .provider_successes
+            .fetch_add(1, Ordering::Relaxed);
 
         let mut metrics = self.provider_metrics.write().unwrap();
         metrics.total_calls += 1;
         metrics.successful_calls += 1;
         let total_count = metrics.total_calls;
-        update_average(&mut metrics.avg_latency_ms, total_count, duration.as_millis() as f64);
+        update_average(
+            &mut metrics.avg_latency_ms,
+            total_count,
+            duration.as_millis() as f64,
+        );
 
         let stats = metrics.by_provider.entry(provider.to_string()).or_default();
         stats.calls += 1;
         stats.successes += 1;
         stats.total_tokens_used += tokens_used;
         let stats_count = stats.calls;
-        update_average(&mut stats.avg_latency_ms, stats_count, duration.as_millis() as f64);
+        update_average(
+            &mut stats.avg_latency_ms,
+            stats_count,
+            duration.as_millis() as f64,
+        );
     }
 
     /// Record a failed provider call.
     pub fn record_provider_failure(&self, provider: &str, is_timeout: bool) {
         self.counters.provider_calls.fetch_add(1, Ordering::Relaxed);
-        self.counters.provider_failures.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .provider_failures
+            .fetch_add(1, Ordering::Relaxed);
 
         if is_timeout {
-            self.counters.provider_timeouts.fetch_add(1, Ordering::Relaxed);
+            self.counters
+                .provider_timeouts
+                .fetch_add(1, Ordering::Relaxed);
         }
 
         let mut metrics = self.provider_metrics.write().unwrap();
@@ -209,18 +246,26 @@ impl MetricsCollector {
         metrics.files_linted += 1;
 
         for (severity, code) in issues {
-            *metrics.issues_by_severity.entry(severity.clone()).or_insert(0) += 1;
+            *metrics
+                .issues_by_severity
+                .entry(severity.clone())
+                .or_insert(0) += 1;
             *metrics.issues_by_code.entry(code.clone()).or_insert(0) += 1;
         }
     }
 
     /// Record a breakpoint hit.
     pub fn record_breakpoint_hit(&self, breakpoint_id: &str) {
-        self.counters.breakpoints_hit.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .breakpoints_hit
+            .fetch_add(1, Ordering::Relaxed);
 
         let mut metrics = self.breakpoint_metrics.write().unwrap();
         metrics.total_hits += 1;
-        *metrics.hits_by_id.entry(breakpoint_id.to_string()).or_insert(0) += 1;
+        *metrics
+            .hits_by_id
+            .entry(breakpoint_id.to_string())
+            .or_insert(0) += 1;
     }
 
     /// Record a debug session start.
@@ -342,7 +387,9 @@ static GLOBAL_METRICS: std::sync::OnceLock<Arc<MetricsCollector>> = std::sync::O
 
 /// Get the global metrics collector.
 pub fn global_metrics() -> Arc<MetricsCollector> {
-    GLOBAL_METRICS.get_or_init(|| Arc::new(MetricsCollector::new())).clone()
+    GLOBAL_METRICS
+        .get_or_init(|| Arc::new(MetricsCollector::new()))
+        .clone()
 }
 
 #[cfg(test)]

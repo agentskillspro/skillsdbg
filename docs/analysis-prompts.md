@@ -1,5 +1,7 @@
 # Analysis Prompts
 
+> **Deeper reference:** see the full [Analysis guide](../documentation/docs/guide/analysis/index.md) on the MkDocs site for per-feature walkthroughs (IR generation, lint rules, auto-fixes, test generation, breakpoint suggestions). This file is the quick in-repo snapshot.
+
 The `prompt_slm` crate uses LLM-powered analysis to generate IR, lint prompts, suggest breakpoints, and generate tests. This document contains the prompts used for each service.
 
 ## Configuration

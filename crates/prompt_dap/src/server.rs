@@ -38,13 +38,8 @@ impl DebugServer {
         let reader = BufReader::new(stdin.lock());
         let mut lines = reader.lines();
 
-        loop {
+        while let Some(Ok(header)) = lines.next() {
             // Read Content-Length header
-            let header = match lines.next() {
-                Some(Ok(line)) => line,
-                _ => break,
-            };
-
             if !header.starts_with("Content-Length:") {
                 continue;
             }
@@ -101,10 +96,13 @@ impl DebugServer {
         match request.command.as_str() {
             "initialize" => {
                 let caps = Capabilities::promptdbg();
-                responses.push(serde_json::to_value(Response::success(
-                    request,
-                    Some(serde_json::to_value(caps).unwrap()),
-                )).unwrap());
+                responses.push(
+                    serde_json::to_value(Response::success(
+                        request,
+                        Some(serde_json::to_value(caps).unwrap()),
+                    ))
+                    .unwrap(),
+                );
 
                 // Send initialized event
                 responses.push(serde_json::to_value(Event::initialized()).unwrap());
@@ -124,8 +122,7 @@ impl DebugServer {
                                 }
                                 Err(e) => {
                                     responses.push(
-                                        serde_json::to_value(Response::error(request, &e))
-                                            .unwrap(),
+                                        serde_json::to_value(Response::error(request, &e)).unwrap(),
                                     );
                                 }
                             }
@@ -170,8 +167,7 @@ impl DebugServer {
             }
 
             "configurationDone" => {
-                responses
-                    .push(serde_json::to_value(Response::success(request, None)).unwrap());
+                responses.push(serde_json::to_value(Response::success(request, None)).unwrap());
 
                 // Start execution
                 let session = self.session.read().await;
@@ -182,8 +178,12 @@ impl DebugServer {
                     let session = self.session.read().await;
                     if session.has_breakpoint(1) {
                         responses.push(
-                            serde_json::to_value(Event::stopped("entry", 1, Some("Stopped on entry")))
-                                .unwrap(),
+                            serde_json::to_value(Event::stopped(
+                                "entry",
+                                1,
+                                Some("Stopped on entry"),
+                            ))
+                            .unwrap(),
                         );
                     }
                 }
@@ -263,7 +263,8 @@ impl DebugServer {
 
             "variables" => {
                 if let Some(args) = &request.arguments {
-                    let vars_ref = args.get("variablesReference")
+                    let vars_ref = args
+                        .get("variablesReference")
                         .and_then(|v| v.as_i64())
                         .unwrap_or(0);
                     let session = self.session.read().await;
@@ -293,8 +294,7 @@ impl DebugServer {
             }
 
             "continue" => {
-                responses
-                    .push(serde_json::to_value(Response::success(request, None)).unwrap());
+                responses.push(serde_json::to_value(Response::success(request, None)).unwrap());
 
                 // Resume execution
                 {
@@ -310,8 +310,7 @@ impl DebugServer {
             }
 
             "next" | "stepIn" | "stepOut" => {
-                responses
-                    .push(serde_json::to_value(Response::success(request, None)).unwrap());
+                responses.push(serde_json::to_value(Response::success(request, None)).unwrap());
 
                 // Step to next line
                 {
@@ -333,9 +332,8 @@ impl DebugServer {
                 let session = self.session.read().await;
                 match &session.state {
                     ExecutionState::Paused { .. } => {
-                        responses.push(
-                            serde_json::to_value(Event::stopped("step", 1, None)).unwrap(),
-                        );
+                        responses
+                            .push(serde_json::to_value(Event::stopped("step", 1, None)).unwrap());
                     }
                     ExecutionState::Stopped { .. } => {
                         responses.push(serde_json::to_value(Event::terminated()).unwrap());
@@ -377,8 +375,7 @@ impl DebugServer {
             }
 
             "disconnect" | "terminate" => {
-                responses
-                    .push(serde_json::to_value(Response::success(request, None)).unwrap());
+                responses.push(serde_json::to_value(Response::success(request, None)).unwrap());
                 responses.push(serde_json::to_value(Event::terminated()).unwrap());
             }
 
@@ -414,11 +411,7 @@ impl DebugServer {
     }
 
     /// Handle launching a skill file for debugging.
-    async fn handle_skill_launch(
-        &self,
-        path: &Path,
-        args: &LaunchArguments,
-    ) -> Result<(), String> {
+    async fn handle_skill_launch(&self, path: &Path, args: &LaunchArguments) -> Result<(), String> {
         // Get skill directory (parent of SKILL.md)
         let skill_dir_path = path.parent().unwrap_or(path);
 
@@ -432,8 +425,8 @@ impl DebugServer {
         );
 
         // Read source content
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| format!("Failed to read SKILL.md: {}", e))?;
+        let content =
+            std::fs::read_to_string(path).map_err(|e| format!("Failed to read SKILL.md: {}", e))?;
 
         // Configure execution
         let config = SkillExecutionConfig {
@@ -491,8 +484,8 @@ impl DebugServer {
         args: &LaunchArguments,
     ) -> Result<(), String> {
         // Read source file
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| format!("Failed to read file: {}", e))?;
+        let content =
+            std::fs::read_to_string(path).map_err(|e| format!("Failed to read file: {}", e))?;
 
         // Load context
         let context = if let Some(ctx) = args.context.clone() {
@@ -650,10 +643,10 @@ impl DebugServer {
                 Some(format!("Line {} is outside source range", bp.line))
             } else if is_command_line {
                 Some("Command breakpoint".to_string())
-            } else if bp.condition.is_some() {
-                Some(format!("Conditional: {}", bp.condition.as_ref().unwrap()))
             } else {
-                None
+                bp.condition
+                    .as_ref()
+                    .map(|cond| format!("Conditional: {}", cond))
             };
 
             result.push(Breakpoint {
@@ -733,7 +726,9 @@ impl DebugServer {
                 };
 
                 // Get breakpoint info for description
-                let bp_info = session.breakpoints.iter()
+                let bp_info = session
+                    .breakpoints
+                    .iter()
                     .find(|bp| bp.line == line)
                     .map(|bp| {
                         if let Some(cond) = &bp.condition {

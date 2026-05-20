@@ -22,7 +22,8 @@ mod tests {
     /// Verify conditional rendering with VIP context.
     #[test]
     fn test_conditional_vip() {
-        let result = prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_vip()).unwrap();
+        let result =
+            prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_vip()).unwrap();
 
         assert!(result.output.contains("Prioritize this customer's request"));
         assert!(result.output.contains("VIP member"));
@@ -32,7 +33,8 @@ mod tests {
     /// Verify conditional rendering with regular context.
     #[test]
     fn test_conditional_regular() {
-        let result = prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_regular()).unwrap();
+        let result =
+            prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_regular()).unwrap();
 
         assert!(result.output.contains("standard priority"));
         assert!(!result.output.contains("VIP member"));
@@ -52,21 +54,21 @@ mod tests {
     /// Verify nested conditionals.
     #[test]
     fn test_nested_conditionals_admin_delete() {
-        let result = prompt_template::render(
-            NESTED_CONDITIONAL_PROMPT,
-            &nested_admin_delete_context()
-        ).unwrap();
+        let result =
+            prompt_template::render(NESTED_CONDITIONAL_PROMPT, &nested_admin_delete_context())
+                .unwrap();
 
-        assert!(result.output.contains("Confirm deletion with admin privileges"));
+        assert!(result
+            .output
+            .contains("Confirm deletion with admin privileges"));
     }
 
     /// Verify nested conditionals for user delete.
     #[test]
     fn test_nested_conditionals_user_delete() {
-        let result = prompt_template::render(
-            NESTED_CONDITIONAL_PROMPT,
-            &nested_user_delete_context()
-        ).unwrap();
+        let result =
+            prompt_template::render(NESTED_CONDITIONAL_PROMPT, &nested_user_delete_context())
+                .unwrap();
 
         assert!(result.output.contains("Deletion requires admin privileges"));
     }
@@ -208,8 +210,10 @@ LOW
 {% endif %}
 {% endif %}"#;
 
-        let high = prompt_template::render(template, &serde_json::json!({"level": "high"})).unwrap();
-        let medium = prompt_template::render(template, &serde_json::json!({"level": "medium"})).unwrap();
+        let high =
+            prompt_template::render(template, &serde_json::json!({"level": "high"})).unwrap();
+        let medium =
+            prompt_template::render(template, &serde_json::json!({"level": "medium"})).unwrap();
         let low = prompt_template::render(template, &serde_json::json!({"level": "low"})).unwrap();
 
         assert!(high.output.contains("HIGH"));
@@ -242,7 +246,8 @@ NOT SET
 SET
 {% endif %}"#;
 
-        let not_set = prompt_template::render(template, &serde_json::json!({"flag": false})).unwrap();
+        let not_set =
+            prompt_template::render(template, &serde_json::json!({"flag": false})).unwrap();
         let set = prompt_template::render(template, &serde_json::json!({"flag": true})).unwrap();
 
         assert!(not_set.output.contains("NOT SET"));

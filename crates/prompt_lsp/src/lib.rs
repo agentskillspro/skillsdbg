@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use prompt_ir::{IRKind, IRNode, PromptDiagnostic, PromptIR, TextRange};
-use prompt_template::skill::{detect_document_kind, parse_skill, validate_frontmatter, DocumentKind};
+use prompt_template::skill::{
+    detect_document_kind, parse_skill, validate_frontmatter, DocumentKind,
+};
 use prompt_template::{parse_annotations, AnnotationKind};
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
@@ -27,14 +29,10 @@ pub use semantic_tokens::LEGEND;
 struct DocumentState {
     /// Document content
     content: String,
-    /// Document version
-    version: i32,
     /// Document kind (template, skill, or plain prompt)
     kind: DocumentKind,
     /// Cached IR (if generated)
     ir: Option<PromptIR>,
-    /// Cached diagnostics
-    diagnostics: Vec<PromptDiagnostic>,
 }
 
 /// The PromptDbg language server.
@@ -102,7 +100,7 @@ impl PromptDbgServer {
                     "Allowed tools: {}",
                     skill.frontmatter.allowed_tools.join(", ")
                 )),
-                range: skill.frontmatter_range.clone(),
+                range: skill.frontmatter_range,
                 meta: Default::default(),
             });
         }
@@ -112,7 +110,7 @@ impl PromptDbgServer {
                 id: "CONSTRAINT:USER_ONLY".to_string(),
                 kind: IRKind::SkillConstraint,
                 label: Some("Can only be invoked by user".to_string()),
-                range: skill.frontmatter_range.clone(),
+                range: skill.frontmatter_range,
                 meta: Default::default(),
             });
         }
@@ -123,7 +121,7 @@ impl PromptDbgServer {
                 id: format!("SUBSTITUTION:ARGUMENTS_{}", i),
                 kind: IRKind::SkillInstruction,
                 label: Some("$ARGUMENTS substitution".to_string()),
-                range: loc.range.clone(),
+                range: loc.range,
                 meta: Default::default(),
             });
         }
@@ -133,7 +131,7 @@ impl PromptDbgServer {
                 id: format!("SUBSTITUTION:SESSION_ID_{}", i),
                 kind: IRKind::SkillInstruction,
                 label: Some("${CLAUDE_SESSION_ID} substitution".to_string()),
-                range: loc.range.clone(),
+                range: loc.range,
                 meta: Default::default(),
             });
         }
@@ -144,7 +142,7 @@ impl PromptDbgServer {
                 id: format!("COMMAND:EXEC_{}", i),
                 kind: IRKind::SkillInstruction,
                 label: Some(format!("`!{}` command", cmd.command)),
-                range: cmd.range.clone(),
+                range: cmd.range,
                 meta: Default::default(),
             });
         }
@@ -229,8 +227,14 @@ impl PromptDbgServer {
         // Add "Debug Prompt" lens at the top
         lenses.push(CodeLens {
             range: Range {
-                start: Position { line: 0, character: 0 },
-                end: Position { line: 0, character: 0 },
+                start: Position {
+                    line: 0,
+                    character: 0,
+                },
+                end: Position {
+                    line: 0,
+                    character: 0,
+                },
             },
             command: Some(Command {
                 title: "▶ Debug Prompt".to_string(),
@@ -279,7 +283,12 @@ impl PromptDbgServer {
                     if in_var {
                         diagnostics.push(PromptDiagnostic::error(
                             "Nested {{ not allowed",
-                            TextRange::new(line_num as u32, i as u32, line_num as u32, i as u32 + 2),
+                            TextRange::new(
+                                line_num as u32,
+                                i as u32,
+                                line_num as u32,
+                                i as u32 + 2,
+                            ),
                         ));
                     }
                     in_var = true;
@@ -293,7 +302,12 @@ impl PromptDbgServer {
                     if !in_var {
                         diagnostics.push(PromptDiagnostic::error(
                             "Unexpected }}",
-                            TextRange::new(line_num as u32, i as u32, line_num as u32, i as u32 + 2),
+                            TextRange::new(
+                                line_num as u32,
+                                i as u32,
+                                line_num as u32,
+                                i as u32 + 2,
+                            ),
                         ));
                     }
                     in_var = false;
@@ -308,7 +322,12 @@ impl PromptDbgServer {
         if in_var {
             diagnostics.push(PromptDiagnostic::error(
                 "Unclosed {{",
-                TextRange::new(var_start_line, var_start_col, var_start_line, var_start_col + 2),
+                TextRange::new(
+                    var_start_line,
+                    var_start_col,
+                    var_start_line,
+                    var_start_col + 2,
+                ),
             ));
         }
 
@@ -330,23 +349,39 @@ impl PromptDbgServer {
                         if block_stack.is_empty() || block_stack.last().map(|b| b.2) != Some("if") {
                             diagnostics.push(PromptDiagnostic::error(
                                 "Unexpected {% else %}",
-                                TextRange::new(line_num as u32, 0, line_num as u32, line.len() as u32),
+                                TextRange::new(
+                                    line_num as u32,
+                                    0,
+                                    line_num as u32,
+                                    line.len() as u32,
+                                ),
                             ));
                         }
                     } else if inner == "endif" {
                         if block_stack.is_empty() || block_stack.last().map(|b| b.2) != Some("if") {
                             diagnostics.push(PromptDiagnostic::error(
                                 "Unexpected {% endif %}",
-                                TextRange::new(line_num as u32, 0, line_num as u32, line.len() as u32),
+                                TextRange::new(
+                                    line_num as u32,
+                                    0,
+                                    line_num as u32,
+                                    line.len() as u32,
+                                ),
                             ));
                         } else {
                             block_stack.pop();
                         }
                     } else if inner == "endfor" {
-                        if block_stack.is_empty() || block_stack.last().map(|b| b.2) != Some("for") {
+                        if block_stack.is_empty() || block_stack.last().map(|b| b.2) != Some("for")
+                        {
                             diagnostics.push(PromptDiagnostic::error(
                                 "Unexpected {% endfor %}",
-                                TextRange::new(line_num as u32, 0, line_num as u32, line.len() as u32),
+                                TextRange::new(
+                                    line_num as u32,
+                                    0,
+                                    line_num as u32,
+                                    line.len() as u32,
+                                ),
                             ));
                         } else {
                             block_stack.pop();
@@ -477,10 +512,8 @@ impl LanguageServer for PromptDbgServer {
                 uri.clone(),
                 DocumentState {
                     content,
-                    version,
                     kind,
                     ir: Some(ir),
-                    diagnostics: diagnostics.clone(),
                 },
             );
         }
@@ -562,10 +595,8 @@ impl LanguageServer for PromptDbgServer {
                     uri.clone(),
                     DocumentState {
                         content,
-                        version,
                         kind,
                         ir: Some(ir),
-                        diagnostics: diagnostics.clone(),
                     },
                 );
             }
@@ -645,6 +676,6 @@ pub async fn run_server() {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
-    let (service, socket) = LspService::new(|client| PromptDbgServer::new(client));
+    let (service, socket) = LspService::new(PromptDbgServer::new);
     Server::new(stdin, stdout, socket).serve(service).await;
 }

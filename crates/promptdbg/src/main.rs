@@ -10,7 +10,7 @@
 //!   promptdbg lsp                              Start Language Server
 //!   promptdbg dap                              Start Debug Adapter
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -199,7 +199,11 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     // Setup logging
-    let level = if cli.verbose { Level::DEBUG } else { Level::INFO };
+    let level = if cli.verbose {
+        Level::DEBUG
+    } else {
+        Level::INFO
+    };
     let subscriber = FmtSubscriber::builder()
         .with_max_level(level)
         .with_target(false)
@@ -207,67 +211,77 @@ async fn main() -> Result<()> {
     tracing::subscriber::set_global_default(subscriber)?;
 
     match cli.command {
-        Commands::Run { file, context, context_file } => {
-            run_prompt(&file, context, context_file).await
-        }
-        Commands::Debug { file, context, template_only } => {
-            debug_prompt(&file, context, template_only).await
-        }
-        Commands::Analyze { file, format } => {
-            analyze_prompt(&file, &format).await
-        }
-        Commands::Render { file, context, context_file } => {
-            render_prompt(&file, context, context_file)
-        }
-        Commands::Config => {
-            show_config()
-        }
+        Commands::Run {
+            file,
+            context,
+            context_file,
+        } => run_prompt(&file, context, context_file).await,
+        Commands::Debug {
+            file,
+            context,
+            template_only,
+        } => debug_prompt(&file, context, template_only).await,
+        Commands::Analyze { file, format } => analyze_prompt(&file, &format).await,
+        Commands::Render {
+            file,
+            context,
+            context_file,
+        } => render_prompt(&file, context, context_file),
+        Commands::Config => show_config(),
         Commands::Test { file, node, format } => {
             generate_tests(&file, node.as_deref(), &format).await
         }
-        Commands::Breakpoints { file, format } => {
-            suggest_breakpoints(&file, &format).await
-        }
-        Commands::Fix { file, apply, format } => {
-            suggest_fixes(&file, apply, &format).await
-        }
-        Commands::Lsp => {
-            run_lsp().await
-        }
-        Commands::Dap => {
-            run_dap().await
-        }
-        Commands::AnalyzeSkill { file, format } => {
-            analyze_skill(&file, &format).await
-        }
-        Commands::ValidateSkill { dir, format } => {
-            validate_skill(&dir, &format)
-        }
-        Commands::RunSkill { path, args, session_id, no_commands } => {
-            run_skill(&path, &args, session_id, no_commands).await
-        }
-        Commands::DebugSkill { path, args, template_only, format } => {
-            debug_skill(&path, &args, template_only, &format).await
-        }
+        Commands::Breakpoints { file, format } => suggest_breakpoints(&file, &format).await,
+        Commands::Fix {
+            file,
+            apply,
+            format,
+        } => suggest_fixes(&file, apply, &format).await,
+        Commands::Lsp => run_lsp().await,
+        Commands::Dap => run_dap().await,
+        Commands::AnalyzeSkill { file, format } => analyze_skill(&file, &format).await,
+        Commands::ValidateSkill { dir, format } => validate_skill(&dir, &format),
+        Commands::RunSkill {
+            path,
+            args,
+            session_id,
+            no_commands,
+        } => run_skill(&path, &args, session_id, no_commands).await,
+        Commands::DebugSkill {
+            path,
+            args,
+            template_only,
+            format,
+        } => debug_skill(&path, &args, template_only, &format).await,
     }
 }
 
-async fn run_prompt(file: &PathBuf, context: Option<String>, context_file: Option<PathBuf>) -> Result<()> {
+async fn run_prompt(
+    file: &PathBuf,
+    context: Option<String>,
+    context_file: Option<PathBuf>,
+) -> Result<()> {
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
     let ctx = load_context(context, context_file)?;
 
     // Get provider config
-    let provider_config = auto_detect_provider()
-        .ok_or_else(|| anyhow::anyhow!("No provider configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY"))?;
+    let provider_config = auto_detect_provider().ok_or_else(|| {
+        anyhow::anyhow!("No provider configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY")
+    })?;
 
-    info!("Using provider: {} ({})", provider_config.provider, provider_config.model);
+    info!(
+        "Using provider: {} ({})",
+        provider_config.provider, provider_config.model
+    );
 
     // Generate IR
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
-    let ir = analysis_client.generate_ir(&content, &file.display().to_string(), 1).await?;
+    let ir = analysis_client
+        .generate_ir(&content, &file.display().to_string(), 1)
+        .await?;
 
     info!("Generated IR with {} nodes", ir.nodes.len());
 
@@ -301,26 +315,45 @@ async fn debug_prompt(file: &PathBuf, context: Option<String>, template_only: bo
 
         println!("=== Variables Used ({}) ===", result.variables_used.len());
         for access in &result.variable_accesses {
-            println!("  {} = {} ({})", access.name, access.value, access.value_type);
+            println!(
+                "  {} = {} ({})",
+                access.name, access.value, access.value_type
+            );
             println!("    at line {}:{}", access.line + 1, access.column);
         }
 
-        println!("\n=== Branches Evaluated ({}) ===", result.branches_taken.len());
+        println!(
+            "\n=== Branches Evaluated ({}) ===",
+            result.branches_taken.len()
+        );
         for branch in &result.branches_taken {
             let status = if branch.taken { "✓" } else { "✗" };
-            println!("  {} [{}] {}", status, branch.branch_executed, branch.condition);
+            println!(
+                "  {} [{}] {}",
+                status, branch.branch_executed, branch.condition
+            );
             if let Some(eval) = &branch.evaluated_value {
                 println!("    evaluation: {}", eval);
             }
-            println!("    lines {}-{}", branch.range.start_line + 1, branch.range.end_line + 1);
+            println!(
+                "    lines {}-{}",
+                branch.range.start_line + 1,
+                branch.range.end_line + 1
+            );
         }
 
         if !result.loop_iterations.is_empty() {
             println!("\n=== Loops ({}) ===", result.loop_iterations.len());
             for loop_info in &result.loop_iterations {
-                println!("  for {} in {} ({} iterations)",
-                    loop_info.variable, loop_info.collection, loop_info.iteration_count);
-                println!("    lines {}-{}", loop_info.range.start_line + 1, loop_info.range.end_line + 1);
+                println!(
+                    "  for {} in {} ({} iterations)",
+                    loop_info.variable, loop_info.collection, loop_info.iteration_count
+                );
+                println!(
+                    "    lines {}-{}",
+                    loop_info.range.start_line + 1,
+                    loop_info.range.end_line + 1
+                );
             }
         }
 
@@ -335,12 +368,14 @@ async fn debug_prompt(file: &PathBuf, context: Option<String>, template_only: bo
     }
 
     // Full debug mode
-    let provider_config = auto_detect_provider()
-        .ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+    let provider_config =
+        auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
 
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
-    let ir = analysis_client.generate_ir(&content, &file.display().to_string(), 1).await?;
+    let ir = analysis_client
+        .generate_ir(&content, &file.display().to_string(), 1)
+        .await?;
 
     let debug_config = DebugConfig {
         context: ctx,
@@ -353,7 +388,12 @@ async fn debug_prompt(file: &PathBuf, context: Option<String>, template_only: bo
 
     println!("=== Execution Trace ===");
     for step in &trace.steps {
-        println!("[{}] {} - {}", step.index, step.kind, step.explanation.as_deref().unwrap_or(""));
+        println!(
+            "[{}] {} - {}",
+            step.index,
+            step.kind,
+            step.explanation.as_deref().unwrap_or("")
+        );
     }
 
     if let Some(answer) = &trace.final_answer {
@@ -367,14 +407,16 @@ async fn analyze_prompt(file: &PathBuf, format: &str) -> Result<()> {
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
-    let provider_config = auto_detect_provider()
-        .ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+    let provider_config =
+        auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
 
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client.generate_ir(&content, &file.display().to_string(), 1).await?;
+    let ir = analysis_client
+        .generate_ir(&content, &file.display().to_string(), 1)
+        .await?;
 
     info!("Running linter...");
     let diagnostics = analysis_client.lint(&content, &ir).await?;
@@ -390,12 +432,20 @@ async fn analyze_prompt(file: &PathBuf, format: &str) -> Result<()> {
         _ => {
             println!("=== IR Nodes ({}) ===", ir.nodes.len());
             for node in &ir.nodes {
-                println!("  [{:?}] {} - {}", node.kind, node.id, node.label.as_deref().unwrap_or(""));
+                println!(
+                    "  [{:?}] {} - {}",
+                    node.kind,
+                    node.id,
+                    node.label.as_deref().unwrap_or("")
+                );
             }
 
             println!("\n=== Diagnostics ({}) ===", diagnostics.len());
             for diag in &diagnostics {
-                println!("  [{:?}] Line {}: {}", diag.severity, diag.range.start_line, diag.message);
+                println!(
+                    "  [{:?}] Line {}: {}",
+                    diag.severity, diag.range.start_line, diag.message
+                );
             }
         }
     }
@@ -403,7 +453,11 @@ async fn analyze_prompt(file: &PathBuf, format: &str) -> Result<()> {
     Ok(())
 }
 
-fn render_prompt(file: &PathBuf, context: Option<String>, context_file: Option<PathBuf>) -> Result<()> {
+fn render_prompt(
+    file: &PathBuf,
+    context: Option<String>,
+    context_file: Option<PathBuf>,
+) -> Result<()> {
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
@@ -452,8 +506,7 @@ fn load_context(json_str: Option<String>, file: Option<PathBuf>) -> Result<Value
     }
 
     if let Some(json) = json_str {
-        return serde_json::from_str(&json)
-            .with_context(|| "Failed to parse context as JSON");
+        return serde_json::from_str(&json).with_context(|| "Failed to parse context as JSON");
     }
 
     Ok(Value::Object(Default::default()))
@@ -463,16 +516,21 @@ async fn generate_tests(file: &PathBuf, target_node: Option<&str>, format: &str)
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
-    let provider_config = auto_detect_provider()
-        .ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+    let provider_config =
+        auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
 
-    info!("Using provider: {} ({})", provider_config.provider, provider_config.model);
+    info!(
+        "Using provider: {} ({})",
+        provider_config.provider, provider_config.model
+    );
 
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client.generate_ir(&content, &file.display().to_string(), 1).await?;
+    let ir = analysis_client
+        .generate_ir(&content, &file.display().to_string(), 1)
+        .await?;
 
     // Get target nodes - if specific node requested, use that; otherwise find all rules
     let target_nodes: Vec<&str> = if let Some(node_id) = target_node {
@@ -538,16 +596,21 @@ async fn suggest_breakpoints(file: &PathBuf, format: &str) -> Result<()> {
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
-    let provider_config = auto_detect_provider()
-        .ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+    let provider_config =
+        auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
 
-    info!("Using provider: {} ({})", provider_config.provider, provider_config.model);
+    info!(
+        "Using provider: {} ({})",
+        provider_config.provider, provider_config.model
+    );
 
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client.generate_ir(&content, &file.display().to_string(), 1).await?;
+    let ir = analysis_client
+        .generate_ir(&content, &file.display().to_string(), 1)
+        .await?;
 
     info!("Suggesting breakpoints...");
     let suggestions = analysis_client.suggest_breakpoints(&content, &ir).await?;
@@ -564,14 +627,19 @@ async fn suggest_breakpoints(file: &PathBuf, format: &str) -> Result<()> {
 
             // Sort by confidence
             let mut sorted = suggestions.clone();
-            sorted.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+            sorted.sort_by(|a, b| {
+                b.confidence
+                    .partial_cmp(&a.confidence)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
 
             for suggestion in &sorted {
                 let confidence_bar = "█".repeat((suggestion.confidence * 5.0) as usize);
                 let confidence_empty = "░".repeat(5 - (suggestion.confidence * 5.0) as usize);
                 println!(
                     "[{}{}] {} ({:.0}%)",
-                    confidence_bar, confidence_empty,
+                    confidence_bar,
+                    confidence_empty,
                     suggestion.node_id,
                     suggestion.confidence * 100.0
                 );
@@ -603,16 +671,21 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
-    let provider_config = auto_detect_provider()
-        .ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+    let provider_config =
+        auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
 
-    info!("Using provider: {} ({})", provider_config.provider, provider_config.model);
+    info!(
+        "Using provider: {} ({})",
+        provider_config.provider, provider_config.model
+    );
 
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client.generate_ir(&content, &file.display().to_string(), 1).await?;
+    let ir = analysis_client
+        .generate_ir(&content, &file.display().to_string(), 1)
+        .await?;
 
     info!("Running linter...");
     let diagnostics = analysis_client.lint(&content, &ir).await?;
@@ -623,10 +696,15 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
     }
 
     info!("Generating fixes for {} issue(s)...", diagnostics.len());
-    let fixes = analysis_client.suggest_fixes(&content, &diagnostics).await?;
+    let fixes = analysis_client
+        .suggest_fixes(&content, &diagnostics)
+        .await?;
 
     if fixes.is_empty() {
-        println!("No automatic fixes available for the {} issue(s) found.", diagnostics.len());
+        println!(
+            "No automatic fixes available for the {} issue(s) found.",
+            diagnostics.len()
+        );
         return Ok(());
     }
 
@@ -641,7 +719,12 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
         _ => {
             println!("=== Diagnostics ({}) ===\n", diagnostics.len());
             for diag in &diagnostics {
-                println!("  [{:?}] Line {}: {}", diag.severity, diag.range.start_line + 1, diag.message);
+                println!(
+                    "  [{:?}] Line {}: {}",
+                    diag.severity,
+                    diag.range.start_line + 1,
+                    diag.message
+                );
                 println!("    Code: {}\n", diag.code.as_deref().unwrap_or("unknown"));
             }
 
@@ -657,10 +740,14 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
                     } else {
                         edit.new_text.clone()
                     };
-                    println!("    Line {}:{}-{}:{} → \"{}\"",
-                        edit.start_line + 1, edit.start_col,
-                        edit.end_line + 1, edit.end_col,
-                        preview.replace('\n', "\\n"));
+                    println!(
+                        "    Line {}:{}-{}:{} → \"{}\"",
+                        edit.start_line + 1,
+                        edit.start_col,
+                        edit.end_line + 1,
+                        edit.end_col,
+                        preview.replace('\n', "\\n")
+                    );
                 }
                 println!();
             }
@@ -671,25 +758,28 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
                 let lines: Vec<&str> = content.lines().collect();
 
                 // Sort edits by position (reverse order to apply from end to start)
-                let mut all_edits: Vec<_> = fixes.iter()
-                    .flat_map(|f| f.edits.iter())
-                    .collect();
-                all_edits.sort_by(|a, b| {
-                    (b.start_line, b.start_col).cmp(&(a.start_line, a.start_col))
-                });
+                let mut all_edits: Vec<_> = fixes.iter().flat_map(|f| f.edits.iter()).collect();
+                all_edits
+                    .sort_by(|a, b| (b.start_line, b.start_col).cmp(&(a.start_line, a.start_col)));
 
                 // Apply edits (this is simplified - a robust impl would handle overlaps)
                 for edit in all_edits {
-                    let start_offset = lines.iter()
+                    let start_offset = lines
+                        .iter()
                         .take(edit.start_line as usize)
                         .map(|l| l.len() + 1)
-                        .sum::<usize>() + edit.start_col as usize;
-                    let end_offset = lines.iter()
+                        .sum::<usize>()
+                        + edit.start_col as usize;
+                    let end_offset = lines
+                        .iter()
                         .take(edit.end_line as usize)
                         .map(|l| l.len() + 1)
-                        .sum::<usize>() + edit.end_col as usize;
+                        .sum::<usize>()
+                        + edit.end_col as usize;
 
-                    if start_offset <= modified_content.len() && end_offset <= modified_content.len() {
+                    if start_offset <= modified_content.len()
+                        && end_offset <= modified_content.len()
+                    {
                         modified_content.replace_range(start_offset..end_offset, &edit.new_text);
                     }
                 }
@@ -712,15 +802,18 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
 
     // Parse skill file
-    let skill = parse_skill(&content)
-        .map_err(|e| anyhow::anyhow!("Failed to parse skill: {}", e))?;
+    let skill =
+        parse_skill(&content).map_err(|e| anyhow::anyhow!("Failed to parse skill: {}", e))?;
 
     // Validate frontmatter
     let fm_diagnostics = validate_frontmatter(&skill);
 
     // Try to get LLM analysis if provider is available
     let (ir, lint_diagnostics) = if let Some(provider_config) = auto_detect_provider() {
-        info!("Using provider: {} ({})", provider_config.provider, provider_config.model);
+        info!(
+            "Using provider: {} ({})",
+            provider_config.provider, provider_config.model
+        );
         let analysis_config = AnalysisConfig::from(&provider_config);
         let analysis_client = AnalysisClient::new(analysis_config)?;
 
@@ -735,7 +828,9 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
         }))?;
 
         info!("Generating IR...");
-        let ir = analysis_client.generate_skill_ir(&content, &fm_json, &file.display().to_string(), 1).await?;
+        let ir = analysis_client
+            .generate_skill_ir(&content, &fm_json, &file.display().to_string(), 1)
+            .await?;
 
         info!("Running linter...");
         let diags = analysis_client.lint_skill(&content, &fm_json, &ir).await?;
@@ -775,7 +870,10 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
 
             println!("=== Frontmatter Properties ===");
             if !skill.frontmatter.allowed_tools.is_empty() {
-                println!("  allowed-tools: {}", skill.frontmatter.allowed_tools.join(", "));
+                println!(
+                    "  allowed-tools: {}",
+                    skill.frontmatter.allowed_tools.join(", ")
+                );
             }
             if let Some(model) = &skill.frontmatter.model {
                 println!("  model: {}", model);
@@ -789,18 +887,35 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
             println!();
 
             println!("=== Substitutions ===");
-            println!("  $ARGUMENTS: {} occurrence(s)", skill.arguments_locations.len());
+            println!(
+                "  $ARGUMENTS: {} occurrence(s)",
+                skill.arguments_locations.len()
+            );
             for loc in &skill.arguments_locations {
-                println!("    Line {}:{}", loc.range.start_line + 1, loc.range.start_col + 1);
+                println!(
+                    "    Line {}:{}",
+                    loc.range.start_line + 1,
+                    loc.range.start_col + 1
+                );
             }
-            println!("  ${{CLAUDE_SESSION_ID}}: {} occurrence(s)", skill.session_id_locations.len());
+            println!(
+                "  ${{CLAUDE_SESSION_ID}}: {} occurrence(s)",
+                skill.session_id_locations.len()
+            );
             for loc in &skill.session_id_locations {
-                println!("    Line {}:{}", loc.range.start_line + 1, loc.range.start_col + 1);
+                println!(
+                    "    Line {}:{}",
+                    loc.range.start_line + 1,
+                    loc.range.start_col + 1
+                );
             }
             println!();
 
             if !skill.command_executions.is_empty() {
-                println!("=== Dynamic Commands ({}) ===", skill.command_executions.len());
+                println!(
+                    "=== Dynamic Commands ({}) ===",
+                    skill.command_executions.len()
+                );
                 for cmd in &skill.command_executions {
                     println!("  `!{}` at line {}", cmd.command, cmd.range.start_line + 1);
                 }
@@ -810,7 +925,12 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
             if !skill.markdown_links.is_empty() {
                 println!("=== File References ({}) ===", skill.markdown_links.len());
                 for link in &skill.markdown_links {
-                    println!("  [{}]({}) at line {}", link.text, link.target, link.range.start_line + 1);
+                    println!(
+                        "  [{}]({}) at line {}",
+                        link.text,
+                        link.target,
+                        link.range.start_line + 1
+                    );
                 }
                 println!();
             }
@@ -818,7 +938,12 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
             if let Some(ir) = &ir {
                 println!("=== IR Nodes ({}) ===", ir.nodes.len());
                 for node in &ir.nodes {
-                    println!("  [{:?}] {} - {}", node.kind, node.id, node.label.as_deref().unwrap_or(""));
+                    println!(
+                        "  [{:?}] {} - {}",
+                        node.kind,
+                        node.id,
+                        node.label.as_deref().unwrap_or("")
+                    );
                 }
                 println!();
             }
@@ -833,7 +958,13 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
                         prompt_template::skill::DiagnosticSeverity::Warning => "⚠",
                         prompt_template::skill::DiagnosticSeverity::Info => "ℹ",
                     };
-                    println!("  {} [{}] Line {}: {}", icon, diag.code, diag.range.start_line + 1, diag.message);
+                    println!(
+                        "  {} [{}] Line {}: {}",
+                        icon,
+                        diag.code,
+                        diag.range.start_line + 1,
+                        diag.message
+                    );
                 }
 
                 for diag in &lint_diagnostics {
@@ -842,7 +973,12 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
                         prompt_ir::DiagnosticSeverity::Warning => "⚠",
                         prompt_ir::DiagnosticSeverity::Info => "ℹ",
                     };
-                    println!("  {} Line {}: {}", icon, diag.range.start_line + 1, diag.message);
+                    println!(
+                        "  {} Line {}: {}",
+                        icon,
+                        diag.range.start_line + 1,
+                        diag.message
+                    );
                 }
             } else {
                 println!("No issues found.");
@@ -853,7 +989,7 @@ async fn analyze_skill(file: &PathBuf, format: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
+fn validate_skill(dir: &Path, format: &str) -> Result<()> {
     // Load and validate skill directory
     let skill_dir = SkillDirectory::load(dir)
         .map_err(|e| anyhow::anyhow!("Failed to load skill directory: {}", e))?;
@@ -889,9 +1025,15 @@ fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
         _ => {
             println!("=== Skill Directory: {} ===", dir.display());
             println!("  SKILL.md: {} lines", skill_lines);
-            println!("  references/: {} files ({} total lines)",
+            println!(
+                "  references/: {} files ({} total lines)",
                 skill_dir.references.len(),
-                skill_dir.references.iter().map(|r| r.line_count).sum::<usize>());
+                skill_dir
+                    .references
+                    .iter()
+                    .map(|r| r.line_count)
+                    .sum::<usize>()
+            );
             println!("  scripts/: {} files", skill_dir.scripts.len());
             println!("  resources/: {} files", skill_dir.resources.len());
             println!();
@@ -900,17 +1042,23 @@ fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
                 println!("=== Reference Files ===");
                 for reference in &skill_dir.references {
                     let status = if !reference.referenced_from.is_empty() {
-                        format!("(referenced at line {})",
-                            reference.referenced_from.first()
+                        format!(
+                            "(referenced at line {})",
+                            reference
+                                .referenced_from
+                                .first()
                                 .map(|l| l.range.start_line + 1)
-                                .unwrap_or(0))
+                                .unwrap_or(0)
+                        )
                     } else {
                         "(not referenced)".to_string()
                     };
-                    println!("  {} {} - {} lines",
+                    println!(
+                        "  {} {} - {} lines",
                         reference.path.display(),
                         status,
-                        reference.line_count);
+                        reference.line_count
+                    );
                 }
                 println!();
             }
@@ -941,11 +1089,23 @@ fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
             }
 
             // Summary
-            let errors = diagnostics.iter()
-                .filter(|d| matches!(d.severity, prompt_template::skill::DiagnosticSeverity::Error))
+            let errors = diagnostics
+                .iter()
+                .filter(|d| {
+                    matches!(
+                        d.severity,
+                        prompt_template::skill::DiagnosticSeverity::Error
+                    )
+                })
                 .count();
-            let warnings = diagnostics.iter()
-                .filter(|d| matches!(d.severity, prompt_template::skill::DiagnosticSeverity::Warning))
+            let warnings = diagnostics
+                .iter()
+                .filter(|d| {
+                    matches!(
+                        d.severity,
+                        prompt_template::skill::DiagnosticSeverity::Warning
+                    )
+                })
                 .count();
 
             println!();
@@ -961,7 +1121,7 @@ fn validate_skill(dir: &PathBuf, format: &str) -> Result<()> {
 }
 
 async fn run_skill(
-    path: &PathBuf,
+    path: &Path,
     args: &str,
     session_id: Option<String>,
     no_commands: bool,
@@ -970,7 +1130,7 @@ async fn run_skill(
     let skill_path = if path.is_file() {
         path.parent().unwrap_or(path).to_path_buf()
     } else {
-        path.clone()
+        path.to_path_buf()
     };
 
     // Load skill directory
@@ -998,7 +1158,9 @@ async fn run_skill(
 
     // Execute skill
     let mut executor = SkillExecutor::new(skill_dir, config, provider_config);
-    let result = executor.execute().await
+    let result = executor
+        .execute()
+        .await
         .map_err(|e| anyhow::anyhow!("Skill execution failed: {}", e))?;
 
     // Output result
@@ -1012,17 +1174,12 @@ async fn run_skill(
     Ok(())
 }
 
-async fn debug_skill(
-    path: &PathBuf,
-    args: &str,
-    template_only: bool,
-    format: &str,
-) -> Result<()> {
+async fn debug_skill(path: &Path, args: &str, template_only: bool, format: &str) -> Result<()> {
     // Determine skill directory path
     let skill_path = if path.is_file() {
         path.parent().unwrap_or(path).to_path_buf()
     } else {
-        path.clone()
+        path.to_path_buf()
     };
 
     // Load skill directory
@@ -1051,7 +1208,9 @@ async fn debug_skill(
 
     // Execute skill
     let mut executor = SkillExecutor::new(skill_dir, config, provider_config);
-    let result = executor.execute().await
+    let result = executor
+        .execute()
+        .await
         .map_err(|e| anyhow::anyhow!("Skill execution failed: {}", e))?;
 
     match format {
@@ -1110,11 +1269,16 @@ async fn debug_skill(
 
             // Show commands executed
             if !result.commands_executed.is_empty() {
-                println!("=== Commands Executed ({}) ===", result.commands_executed.len());
+                println!(
+                    "=== Commands Executed ({}) ===",
+                    result.commands_executed.len()
+                );
                 for cmd in &result.commands_executed {
                     let status = if cmd.exit_code == 0 { "✓" } else { "✗" };
-                    println!("  {} `{}` ({}ms, exit {})",
-                        status, cmd.command, cmd.duration_ms, cmd.exit_code);
+                    println!(
+                        "  {} `{}` ({}ms, exit {})",
+                        status, cmd.command, cmd.duration_ms, cmd.exit_code
+                    );
                     if !cmd.stdout.is_empty() {
                         let preview = if cmd.stdout.len() > 100 {
                             format!("{}...", &cmd.stdout[..100])
@@ -1132,10 +1296,17 @@ async fn debug_skill(
 
             // Show references loaded
             if !result.references_loaded.is_empty() {
-                println!("=== References Loaded ({}) ===", result.references_loaded.len());
+                println!(
+                    "=== References Loaded ({}) ===",
+                    result.references_loaded.len()
+                );
                 for reference in &result.references_loaded {
-                    println!("  [{}] {} ({} lines)",
-                        reference.link_text, reference.path.display(), reference.line_count);
+                    println!(
+                        "  [{}] {} ({} lines)",
+                        reference.link_text,
+                        reference.path.display(),
+                        reference.line_count
+                    );
                 }
                 println!();
             }

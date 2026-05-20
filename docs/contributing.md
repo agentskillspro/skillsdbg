@@ -1,5 +1,7 @@
 # Contributing to PromptDbg
 
+> **Deeper reference:** see the full [Contributing section](../documentation/docs/contributing/index.md) on the MkDocs site for setup details, code style, testing strategy, PR process, and ADRs. This file is the quick in-repo snapshot.
+
 Thank you for your interest in contributing to PromptDbg! This guide covers development setup, code standards, and the PR process.
 
 ## Development setup
@@ -13,8 +15,8 @@ Thank you for your interest in contributing to PromptDbg! This guide covers deve
 ### Clone and build
 
 ```bash
-git clone https://github.com/example/promptdbg.git
-cd promptdbg
+git clone https://github.com/skelf-research/lmdbg.git
+cd lmdbg
 
 # Build all crates
 cargo build
@@ -23,7 +25,7 @@ cargo build
 cargo test
 
 # Build VS Code extension
-cd vscode-promptdbg
+cd editors/vscode
 npm install
 npm run compile
 ```
@@ -41,7 +43,7 @@ promptdbg/
 │   ├── prompt_dap/        # Debug adapter
 │   ├── prompt_config/     # Configuration handling
 │   └── prompt_tests/      # CLI and test utilities
-├── vscode-promptdbg/      # VS Code extension
+├── editors/vscode/      # VS Code extension
 ├── docs/                  # Documentation
 └── tests/                 # Integration tests
 ```
@@ -58,7 +60,7 @@ cargo run --release --bin promptdbg
 
 ### Testing the extension
 
-1. Open `vscode-promptdbg/` in VS Code
+1. Open `editors/vscode/` in VS Code
 2. Press F5 to launch Extension Development Host
 3. Open a `.prompt.rtpl` file to test LSP features
 
@@ -86,7 +88,7 @@ cargo clippy -- -D warnings
 ### TypeScript (VS Code extension)
 
 ```bash
-cd vscode-promptdbg
+cd editors/vscode
 npm run lint
 npm run format
 ```

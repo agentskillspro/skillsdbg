@@ -61,11 +61,14 @@ impl AnalysisClient {
         }
 
         if let Some(env_var) = &config.api_key_env {
-            return std::env::var(env_var)
-                .map_err(|_| AnalysisError::ConfigError(format!("API key not found: {}", env_var)));
+            return std::env::var(env_var).map_err(|_| {
+                AnalysisError::ConfigError(format!("API key not found: {}", env_var))
+            });
         }
 
-        Err(AnalysisError::ConfigError("No API key configured".to_string()))
+        Err(AnalysisError::ConfigError(
+            "No API key configured".to_string(),
+        ))
     }
 
     /// Get the endpoint URL for non-OpenAI providers.
@@ -105,7 +108,7 @@ impl AnalysisClient {
 
         let request = CreateChatCompletionRequestArgs::default()
             .model(&self.config.model)
-            .temperature(self.config.temperature as f32)
+            .temperature(self.config.temperature)
             .messages(vec![ChatCompletionRequestUserMessageArgs::default()
                 .content(prompt)
                 .build()
@@ -226,7 +229,12 @@ impl AnalysisClient {
 
 #[async_trait]
 impl AnalysisProvider for AnalysisClient {
-    async fn generate_ir(&self, content: &str, uri: &str, version: i32) -> AnalysisResult<PromptIR> {
+    async fn generate_ir(
+        &self,
+        content: &str,
+        uri: &str,
+        version: i32,
+    ) -> AnalysisResult<PromptIR> {
         let prompt = prompts::ir_generation_prompt(content);
         let response = self.complete(&prompt).await?;
 
@@ -247,8 +255,8 @@ impl AnalysisProvider for AnalysisClient {
     }
 
     async fn lint(&self, content: &str, ir: &PromptIR) -> AnalysisResult<Vec<PromptDiagnostic>> {
-        let ir_json = serde_json::to_string(ir)
-            .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
+        let ir_json =
+            serde_json::to_string(ir).map_err(|e| AnalysisError::ParseError(e.to_string()))?;
         let prompt = prompts::lint_prompt(content, &ir_json);
         let response = self.complete(&prompt).await?;
 
@@ -266,8 +274,8 @@ impl AnalysisProvider for AnalysisClient {
         content: &str,
         ir: &PromptIR,
     ) -> AnalysisResult<Vec<SuggestedBreakpoint>> {
-        let ir_json = serde_json::to_string(ir)
-            .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
+        let ir_json =
+            serde_json::to_string(ir).map_err(|e| AnalysisError::ParseError(e.to_string()))?;
         let prompt = prompts::suggest_breakpoints_prompt(content, &ir_json);
         let response = self.complete(&prompt).await?;
 
@@ -286,12 +294,12 @@ impl AnalysisProvider for AnalysisClient {
         ir: &PromptIR,
         target_node_id: &str,
     ) -> AnalysisResult<Vec<GeneratedTestCase>> {
-        let ir_json = serde_json::to_string(ir)
-            .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
+        let ir_json =
+            serde_json::to_string(ir).map_err(|e| AnalysisError::ParseError(e.to_string()))?;
 
-        let target_node = ir
-            .find_node(target_node_id)
-            .ok_or_else(|| AnalysisError::ConfigError(format!("Node not found: {}", target_node_id)))?;
+        let target_node = ir.find_node(target_node_id).ok_or_else(|| {
+            AnalysisError::ConfigError(format!("Node not found: {}", target_node_id))
+        })?;
 
         let node_json = serde_json::to_string(target_node)
             .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
@@ -364,8 +372,8 @@ impl AnalysisProvider for AnalysisClient {
         frontmatter_json: &str,
         ir: &PromptIR,
     ) -> AnalysisResult<Vec<PromptDiagnostic>> {
-        let ir_json = serde_json::to_string(ir)
-            .map_err(|e| AnalysisError::ParseError(e.to_string()))?;
+        let ir_json =
+            serde_json::to_string(ir).map_err(|e| AnalysisError::ParseError(e.to_string()))?;
         let prompt = prompts::skill_lint_prompt(content, &ir_json, frontmatter_json);
         let response = self.complete(&prompt).await?;
 

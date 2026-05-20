@@ -1,5 +1,7 @@
 # Roadmap to Full Functionality
 
+> **Deeper reference:** see the [contributing roadmap](../documentation/docs/contributing/roadmap.md) on the MkDocs site for the canonical, dated milestones. This file is the quick in-repo snapshot.
+
 This roadmap outlines the milestones required to deliver the complete PromptDbg experience—from minimal prototype to production-ready tooling.
 
 ## Current Status

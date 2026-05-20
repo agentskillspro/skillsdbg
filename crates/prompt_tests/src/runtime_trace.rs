@@ -16,12 +16,15 @@ mod tests {
     /// Verify trace step creation and serialization.
     #[test]
     fn test_trace_step_creation() {
-        let step = TraceStep::new(0, TraceStepKind::Plan)
-            .with_explanation("Starting template rendering");
+        let step =
+            TraceStep::new(0, TraceStepKind::Plan).with_explanation("Starting template rendering");
 
         assert_eq!(step.index, 0);
         assert_eq!(step.kind, TraceStepKind::Plan);
-        assert_eq!(step.explanation, Some("Starting template rendering".to_string()));
+        assert_eq!(
+            step.explanation,
+            Some("Starting template rendering".to_string())
+        );
     }
 
     /// Verify trace step kinds are serialized correctly.
@@ -56,8 +59,10 @@ mod tests {
     /// Verify conditional branches generate appropriate trace info.
     #[test]
     fn test_conditional_trace() {
-        let result_vip = prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_vip()).unwrap();
-        let result_regular = prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_regular()).unwrap();
+        let result_vip =
+            prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_vip()).unwrap();
+        let result_regular =
+            prompt_template::render(CONDITIONAL_PROMPT, &conditional_context_regular()).unwrap();
 
         // VIP path should be taken
         assert!(result_vip.branches_taken[0].taken);
@@ -69,10 +74,9 @@ mod tests {
     /// Verify nested conditionals produce correct trace.
     #[test]
     fn test_nested_conditional_trace() {
-        let result = prompt_template::render(
-            NESTED_CONDITIONAL_PROMPT,
-            &nested_admin_delete_context()
-        ).unwrap();
+        let result =
+            prompt_template::render(NESTED_CONDITIONAL_PROMPT, &nested_admin_delete_context())
+                .unwrap();
 
         // Should have 2 branches evaluated (outer and inner)
         assert_eq!(result.branches_taken.len(), 2);

@@ -215,7 +215,10 @@ impl SkillExecutor {
         config: SkillExecutionConfig,
         provider_config: Option<ProviderConfig>,
     ) -> Self {
-        let session_id = config.session_id.clone().unwrap_or_else(generate_session_id);
+        let session_id = config
+            .session_id
+            .clone()
+            .unwrap_or_else(generate_session_id);
         let skill_name = skill_dir.skill_file.frontmatter.name.clone();
         let current_body = skill_dir.skill_file.body.clone();
 
@@ -390,8 +393,7 @@ impl SkillExecutor {
     /// Execute all commands in the skill body.
     async fn execute_commands(&mut self) -> RuntimeResult<()> {
         // Clone commands to avoid borrow issues
-        let commands: Vec<CommandExecution> =
-            self.skill_dir.skill_file.command_executions.clone();
+        let commands: Vec<CommandExecution> = self.skill_dir.skill_file.command_executions.clone();
 
         for cmd in commands {
             // Check for breakpoints
@@ -485,8 +487,8 @@ impl SkillExecutor {
 
     /// Add a trace step.
     fn add_trace_step(&mut self, kind: SkillStepKind, explanation: &str) {
-        let step = SkillTraceStep::new(self.trace.steps.len() as u32, kind)
-            .with_explanation(explanation);
+        let step =
+            SkillTraceStep::new(self.trace.steps.len() as u32, kind).with_explanation(explanation);
         self.trace.add_step(step);
     }
 }
@@ -501,11 +503,9 @@ pub async fn execute_skill(
         SkillDirectoryError::MissingSkillFile => {
             RuntimeError::ConfigError("SKILL.md not found in directory".to_string())
         }
-        SkillDirectoryError::IoError { path, source } => RuntimeError::ConfigError(format!(
-            "Failed to read {}: {}",
-            path.display(),
-            source
-        )),
+        SkillDirectoryError::IoError { path, source } => {
+            RuntimeError::ConfigError(format!("Failed to read {}: {}", path.display(), source))
+        }
         SkillDirectoryError::ParseError(e) => {
             RuntimeError::ConfigError(format!("Failed to parse SKILL.md: {}", e))
         }
@@ -665,8 +665,8 @@ See [docs](references/docs.md) for more info.
 
     #[test]
     fn test_trace_step_creation() {
-        let step = SkillTraceStep::new(0, SkillStepKind::Plan)
-            .with_explanation("Starting execution");
+        let step =
+            SkillTraceStep::new(0, SkillStepKind::Plan).with_explanation("Starting execution");
 
         assert_eq!(step.index, 0);
         assert_eq!(step.kind, SkillStepKind::Plan);

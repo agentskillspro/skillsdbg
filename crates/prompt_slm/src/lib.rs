@@ -71,7 +71,8 @@ pub struct TextEdit {
 #[async_trait]
 pub trait AnalysisProvider: Send + Sync {
     /// Generate IR from prompt content.
-    async fn generate_ir(&self, content: &str, uri: &str, version: i32) -> AnalysisResult<PromptIR>;
+    async fn generate_ir(&self, content: &str, uri: &str, version: i32)
+        -> AnalysisResult<PromptIR>;
 
     /// Lint prompt content and return diagnostics.
     async fn lint(&self, content: &str, ir: &PromptIR) -> AnalysisResult<Vec<PromptDiagnostic>>;

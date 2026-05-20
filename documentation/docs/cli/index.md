@@ -23,8 +23,8 @@ cargo install promptdbg
 ### From Source
 
 ```bash
-git clone https://github.com/anthropics/promptdbg.git
-cd promptdbg
+git clone https://github.com/skelf-research/lmdbg.git
+cd lmdbg
 cargo build --release
 ```
 
@@ -60,6 +60,10 @@ Global options must appear before the command name. Command-specific options can
 | [`config`](config.md) | Display detected provider configuration |
 | [`lsp`](lsp.md) | Start the Language Server Protocol daemon |
 | [`dap`](dap.md) | Start the Debug Adapter Protocol daemon |
+| [`analyze-skill`](analyze-skill.md) | Analyze a single `SKILL.md` file |
+| [`validate-skill`](validate-skill.md) | Validate a full skill directory and its references |
+| [`run-skill`](run-skill.md) | Execute a skill end-to-end with an LLM provider |
+| [`debug-skill`](debug-skill.md) | Step through a skill with phase-by-phase tracing |
 
 ## JSON Output Mode
 

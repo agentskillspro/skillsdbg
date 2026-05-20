@@ -10,9 +10,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use prompt_ir::PromptIR;
 use serde::{Deserialize, Serialize};
@@ -124,7 +124,8 @@ impl Cache {
 
     /// Get next sequence number for LRU ordering.
     fn next_sequence(&self) -> u64 {
-        self.sequence.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        self.sequence
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Create a memory-only cache with default config.
@@ -207,7 +208,14 @@ impl Cache {
     }
 
     /// Cache a provider response.
-    pub fn put_response(&self, prompt: &str, provider: &str, model: &str, response: String, tokens: Option<u64>) {
+    pub fn put_response(
+        &self,
+        prompt: &str,
+        provider: &str,
+        model: &str,
+        response: String,
+        tokens: Option<u64>,
+    ) {
         let hash = response_hash(prompt, provider, model);
         let now = current_unix_time();
 
@@ -277,7 +285,7 @@ impl Cache {
     }
 
     /// Load cache from disk.
-    fn load_from_disk(&self, dir: &PathBuf) -> io::Result<()> {
+    fn load_from_disk(&self, dir: &Path) -> io::Result<()> {
         // Load IR cache
         let ir_path = dir.join("ir_cache.json");
         if ir_path.exists() {
@@ -305,20 +313,14 @@ impl Cache {
 
     /// Evict least recently used IR entry.
     fn evict_lru(cache: &mut HashMap<u64, CachedIR>) {
-        if let Some((&oldest_key, _)) = cache
-            .iter()
-            .min_by_key(|(_, v)| v.access_sequence)
-        {
+        if let Some((&oldest_key, _)) = cache.iter().min_by_key(|(_, v)| v.access_sequence) {
             cache.remove(&oldest_key);
         }
     }
 
     /// Evict oldest response entry.
     fn evict_oldest_response(&self, cache: &mut HashMap<u64, CachedResponse>) {
-        if let Some((&oldest_key, _)) = cache
-            .iter()
-            .min_by_key(|(_, v)| v.created_at)
-        {
+        if let Some((&oldest_key, _)) = cache.iter().min_by_key(|(_, v)| v.created_at) {
             cache.remove(&oldest_key);
         }
     }
@@ -356,7 +358,7 @@ static GLOBAL_CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
 
 /// Get or initialize the global cache.
 pub fn global_cache() -> &'static Cache {
-    GLOBAL_CACHE.get_or_init(|| Cache::memory_only())
+    GLOBAL_CACHE.get_or_init(Cache::memory_only)
 }
 
 /// Initialize global cache with custom config.

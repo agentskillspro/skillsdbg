@@ -1,5 +1,7 @@
 # Getting Started with PromptDbg
 
+> **Deeper reference:** see the full [Getting Started section](../documentation/docs/getting-started/index.md) on the MkDocs site for installation, first-prompt walkthrough, configuration, and troubleshooting pages. This file is the quick in-repo snapshot.
+
 This guide walks you through setting up PromptDbg and debugging your first prompt file.
 
 ## Prerequisites
@@ -22,8 +24,8 @@ cargo --version
 
 Clone and build the daemon:
 ```bash
-git clone https://github.com/example/promptdbg.git
-cd promptdbg
+git clone https://github.com/skelf-research/lmdbg.git
+cd lmdbg
 cargo build --release
 ```
 
@@ -41,7 +43,7 @@ export PATH="$PATH:$(pwd)/target/release"
 
 Alternatively, install from VSIX:
 ```bash
-code --install-extension vscode-promptdbg-0.1.0.vsix
+code --install-extension promptdbg-0.1.0.vsix
 ```
 
 ### 3. Set your API key

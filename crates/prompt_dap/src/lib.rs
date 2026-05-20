@@ -93,7 +93,9 @@ pub enum SkillDebugPhase {
     NotStarted,
     Substitution,
     ReferenceLoading,
-    CommandExecution { command_index: usize },
+    CommandExecution {
+        command_index: usize,
+    },
     PromptBuild,
     LlmCall,
     Completed,
@@ -182,7 +184,9 @@ impl DebugSession {
     pub fn current_line(&self) -> u32 {
         // Map step index to line number (1-based)
         // In a real implementation, this would use IR node ranges
-        (self.current_step as u32).saturating_add(1).min(self.source_lines.len() as u32)
+        (self.current_step as u32)
+            .saturating_add(1)
+            .min(self.source_lines.len() as u32)
     }
 
     /// Get variables for the current scope.
@@ -196,7 +200,11 @@ impl DebugSession {
                     name: key.clone(),
                     value: format_value(value),
                     type_name: Some(value_type(value)),
-                    variables_reference: if matches!(value, Value::Object(_) | Value::Array(_)) { 1 } else { 0 },
+                    variables_reference: if matches!(value, Value::Object(_) | Value::Array(_)) {
+                        1
+                    } else {
+                        0
+                    },
                 });
             }
         }
@@ -324,9 +332,7 @@ impl DebugSession {
                             name: format!("loop_{}", i),
                             value: format!(
                                 "for {} in {}: {} iterations",
-                                loop_info.variable,
-                                loop_info.collection,
-                                loop_info.iteration_count
+                                loop_info.variable, loop_info.collection, loop_info.iteration_count
                             ),
                             type_name: Some("loop".to_string()),
                             variables_reference: 0,
@@ -593,8 +599,10 @@ mod tests {
 
     #[test]
     fn test_debug_session_check_conditional_breakpoint() {
-        let mut session = DebugSession::default();
-        session.context = json!({ "debug": true, "disabled": false });
+        let mut session = DebugSession {
+            context: json!({ "debug": true, "disabled": false }),
+            ..DebugSession::default()
+        };
 
         // Unconditional breakpoint
         session.breakpoints.push(BreakpointLocation {
@@ -617,7 +625,7 @@ mod tests {
             node_id: None,
         });
 
-        assert!(session.check_breakpoint(5));  // No condition
+        assert!(session.check_breakpoint(5)); // No condition
         assert!(session.check_breakpoint(10)); // debug is true
         assert!(!session.check_breakpoint(15)); // disabled is false
         assert!(!session.check_breakpoint(20)); // No breakpoint
@@ -625,36 +633,41 @@ mod tests {
 
     #[test]
     fn test_debug_session_get_variables() {
-        let mut session = DebugSession::default();
-        session.context = json!({
-            "name": "Alice",
-            "count": 42,
-            "enabled": true
-        });
+        let session = DebugSession {
+            context: json!({
+                "name": "Alice",
+                "count": 42,
+                "enabled": true
+            }),
+            ..DebugSession::default()
+        };
 
         let vars = session.get_variables();
 
-        assert!(vars.iter().any(|v| v.name == "name" && v.value.contains("Alice")));
+        assert!(vars
+            .iter()
+            .any(|v| v.name == "name" && v.value.contains("Alice")));
         assert!(vars.iter().any(|v| v.name == "count" && v.value == "42"));
-        assert!(vars.iter().any(|v| v.name == "enabled" && v.value == "true"));
+        assert!(vars
+            .iter()
+            .any(|v| v.name == "enabled" && v.value == "true"));
     }
 
     #[test]
     fn test_debug_session_get_value_by_path() {
-        let mut session = DebugSession::default();
-        session.context = json!({
-            "user": {
-                "name": "Bob",
-                "settings": {
-                    "theme": "dark"
+        let session = DebugSession {
+            context: json!({
+                "user": {
+                    "name": "Bob",
+                    "settings": {
+                        "theme": "dark"
+                    }
                 }
-            }
-        });
+            }),
+            ..DebugSession::default()
+        };
 
-        assert_eq!(
-            session.get_value_by_path("user.name"),
-            Some(&json!("Bob"))
-        );
+        assert_eq!(session.get_value_by_path("user.name"), Some(&json!("Bob")));
         assert_eq!(
             session.get_value_by_path("user.settings.theme"),
             Some(&json!("dark"))
@@ -686,8 +699,13 @@ mod tests {
     fn test_execution_state_transitions() {
         let not_started = ExecutionState::NotStarted;
         let running = ExecutionState::Running;
-        let paused = ExecutionState::Paused { line: 5, reason: "breakpoint".to_string() };
-        let stopped = ExecutionState::Stopped { reason: "completed".to_string() };
+        let paused = ExecutionState::Paused {
+            line: 5,
+            reason: "breakpoint".to_string(),
+        };
+        let stopped = ExecutionState::Stopped {
+            reason: "completed".to_string(),
+        };
 
         assert_eq!(not_started, ExecutionState::NotStarted);
         assert_eq!(running, ExecutionState::Running);

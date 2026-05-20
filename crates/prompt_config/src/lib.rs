@@ -16,11 +16,17 @@ pub enum ConfigError {
     #[error("No provider configured.\n\nTo fix this, set one of these environment variables:\n  export OPENAI_API_KEY=\"sk-...\"\n  export ANTHROPIC_API_KEY=\"sk-ant-...\"")]
     NoProvider,
 
-    #[error("Missing required field: {field}\n\nTo fix this, add '{field}' to your configuration.")]
+    #[error(
+        "Missing required field: {field}\n\nTo fix this, add '{field}' to your configuration."
+    )]
     MissingField { field: &'static str },
 
     #[error("Invalid configuration value for {field}: {value}\n\nExpected: {hint}")]
-    InvalidValue { field: &'static str, value: String, hint: String },
+    InvalidValue {
+        field: &'static str,
+        value: String,
+        hint: String,
+    },
 
     #[error("Failed to read config file: {0}")]
     FileError(#[from] std::io::Error),
@@ -62,7 +68,10 @@ pub fn validate_config(config: &ProviderConfig) -> Result<ValidationResult, Conf
         ProviderKind::Local => {
             // Local doesn't need API key
             if config.endpoint.is_none() {
-                warnings.push("No endpoint specified for local provider, using http://localhost:11434".to_string());
+                warnings.push(
+                    "No endpoint specified for local provider, using http://localhost:11434"
+                        .to_string(),
+                );
             }
         }
         ProviderKind::OpenAI | ProviderKind::Anthropic => {
@@ -73,13 +82,17 @@ pub fn validate_config(config: &ProviderConfig) -> Result<ValidationResult, Conf
                     ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
                     _ => "API_KEY",
                 };
-                return Err(ConfigError::ApiKeyNotFound { env_var: env_var.to_string() });
+                return Err(ConfigError::ApiKeyNotFound {
+                    env_var: env_var.to_string(),
+                });
             }
 
             // Verify the API key is actually set
             if let Some(env_var) = &config.api_key_env {
                 if env::var(env_var).is_err() {
-                    return Err(ConfigError::ApiKeyNotFound { env_var: env_var.clone() });
+                    return Err(ConfigError::ApiKeyNotFound {
+                        env_var: env_var.clone(),
+                    });
                 }
             }
         }
@@ -87,7 +100,9 @@ pub fn validate_config(config: &ProviderConfig) -> Result<ValidationResult, Conf
 
     // Validate timeout
     if config.timeout_ms < 1000 || config.timeout_ms > 300000 {
-        return Err(ConfigError::InvalidTimeout { value: config.timeout_ms });
+        return Err(ConfigError::InvalidTimeout {
+            value: config.timeout_ms,
+        });
     }
 
     // Warn about common issues
@@ -131,8 +146,8 @@ pub fn auto_detect_provider() -> Option<ProviderConfig> {
         if env::var(detect.env_var).is_ok() {
             // Check for model override env var (e.g., OPENAI_MODEL, ANTHROPIC_MODEL)
             let model_env_var = detect.env_var.replace("_API_KEY", "_MODEL");
-            let model = env::var(&model_env_var)
-                .unwrap_or_else(|_| detect.default_model.to_string());
+            let model =
+                env::var(&model_env_var).unwrap_or_else(|_| detect.default_model.to_string());
 
             return Some(ProviderConfig {
                 provider: detect.provider,
@@ -154,7 +169,9 @@ pub fn resolve_api_key(config: &ProviderConfig) -> Result<String, ConfigError> {
     }
 
     if let Some(env_var) = &config.api_key_env {
-        return env::var(env_var).map_err(|_| ConfigError::ApiKeyNotFound { env_var: env_var.clone() });
+        return env::var(env_var).map_err(|_| ConfigError::ApiKeyNotFound {
+            env_var: env_var.clone(),
+        });
     }
 
     Err(ConfigError::MissingField { field: "api_key" })
@@ -172,7 +189,10 @@ pub fn load_workspace_config(path: &Path) -> Result<WorkspaceConfig, ConfigError
     let content = std::fs::read_to_string(path)?;
     toml::from_str(&content).map_err(|e| ConfigError::ParseError {
         message: e.message().to_string(),
-        location: e.span().map(|s| format!("line {}", s.start)).unwrap_or_else(|| "unknown".to_string()),
+        location: e
+            .span()
+            .map(|s| format!("line {}", s.start))
+            .unwrap_or_else(|| "unknown".to_string()),
     })
 }
 

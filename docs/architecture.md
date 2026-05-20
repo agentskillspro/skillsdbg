@@ -1,5 +1,7 @@
 # Architecture Guide
 
+> **Deeper reference:** see the full [Architecture section](../documentation/docs/architecture/index.md) on the MkDocs site for crate dependency graphs, data flow, LSP/DAP protocols, error handling, and the security model. This file is the quick in-repo snapshot.
+
 This document explains how PromptDbg is structured end-to-end: templated prompt authoring, SLM-backed compilation, LSP services, and debug runtime orchestration.
 
 ## Goals

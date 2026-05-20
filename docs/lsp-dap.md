@@ -1,5 +1,7 @@
 # LSP and Debug Protocol
 
+> **Deeper reference:** see the protocol-specific pages on the MkDocs site — [LSP Protocol](../documentation/docs/architecture/lsp-protocol.md) and [DAP Protocol](../documentation/docs/architecture/dap-protocol.md) — for the full message schema and lifecycle. This file is the quick in-repo snapshot.
+
 PromptDbg exposes a rich set of editor integrations via LSP extensions and a Debug Adapter Protocol (DAP) endpoint. This document captures the behaviors clients should expect and illustrates how each capability translates into developer-facing value: structured editing, instant diagnostics, and reproducible debugging sessions.
 
 ## LSP lifecycle

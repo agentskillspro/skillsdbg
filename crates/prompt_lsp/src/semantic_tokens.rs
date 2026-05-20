@@ -335,7 +335,9 @@ fn tokenize_yaml_line(
         // Value (if on same line)
         let value = trimmed[colon_pos + 1..].trim();
         if !value.is_empty() {
-            let value_start = line_colon_pos + 1 + (line.len() - line_colon_pos - 1 - line[line_colon_pos + 1..].trim_start().len());
+            let value_start = line_colon_pos
+                + 1
+                + (line.len() - line_colon_pos - 1 - line[line_colon_pos + 1..].trim_start().len());
             tokens.push(make_token(
                 line_num,
                 value_start as u32,

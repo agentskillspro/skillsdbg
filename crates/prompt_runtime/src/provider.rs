@@ -139,7 +139,10 @@ impl ProviderClient for AnthropicClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(RuntimeError::provider_error(format!("HTTP {}: {}", status, body)));
+            return Err(RuntimeError::provider_error(format!(
+                "HTTP {}: {}",
+                status, body
+            )));
         }
 
         let json: Value = response
@@ -206,7 +209,10 @@ impl ProviderClient for CustomHttpClient {
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
-            return Err(RuntimeError::provider_error(format!("HTTP {}: {}", status, body)));
+            return Err(RuntimeError::provider_error(format!(
+                "HTTP {}: {}",
+                status, body
+            )));
         }
 
         let json: Value = response
@@ -255,7 +261,9 @@ fn resolve_api_key(config: &ProviderConfig) -> RuntimeResult<String> {
             .map_err(|_| RuntimeError::ConfigError(format!("API key not found: {}", env_var)));
     }
 
-    Err(RuntimeError::ConfigError("No API key configured".to_string()))
+    Err(RuntimeError::ConfigError(
+        "No API key configured".to_string(),
+    ))
 }
 
 #[cfg(test)]

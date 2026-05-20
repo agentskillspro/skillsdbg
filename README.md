@@ -46,10 +46,10 @@ PromptDbg lets developers treat LLM prompts like first class programs. It combin
 ### 1. Install
 ```bash
 # Build daemon
-git clone https://github.com/example/promptdbg.git && cd promptdbg && cargo build --release
+git clone https://github.com/skelf-research/lmdbg.git && cd lmdbg && cargo build --release
 
 # Install VS Code extension
-code --install-extension vscode-promptdbg-0.1.0.vsix
+code --install-extension promptdbg-0.1.0.vsix
 ```
 
 ### 2. Set API key
@@ -83,16 +83,20 @@ These stages can be debugged independently: template-only mode halts after step 
 ## CLI Commands
 
 ```bash
-promptdbg run <file>          # Run a prompt file with LLM
-promptdbg debug <file>        # Debug a prompt (with breakpoints)
-promptdbg analyze <file>      # Generate IR and lint
-promptdbg render <file>       # Render template only (no LLM)
-promptdbg test <file>         # Generate test cases for rules
-promptdbg breakpoints <file>  # Suggest breakpoint locations
-promptdbg fix <file>          # Preview/apply lint fixes
-promptdbg config              # Show detected provider config
-promptdbg lsp                 # Start Language Server
-promptdbg dap                 # Start Debug Adapter
+promptdbg run <file>             # Run a prompt file with LLM
+promptdbg debug <file>           # Debug a prompt (with breakpoints)
+promptdbg analyze <file>         # Generate IR and lint
+promptdbg render <file>          # Render template only (no LLM)
+promptdbg test <file>            # Generate test cases for rules
+promptdbg breakpoints <file>     # Suggest breakpoint locations
+promptdbg fix <file>             # Preview/apply lint fixes
+promptdbg config                 # Show detected provider config
+promptdbg lsp                    # Start Language Server
+promptdbg dap                    # Start Debug Adapter
+promptdbg analyze-skill <file>   # Analyze a SKILL.md file
+promptdbg validate-skill <dir>   # Validate a skill directory (references + scripts)
+promptdbg run-skill <path>       # Execute a skill end-to-end
+promptdbg debug-skill <path>     # Step through a skill with phase tracing
 ```
 
 ## Crate and project layout

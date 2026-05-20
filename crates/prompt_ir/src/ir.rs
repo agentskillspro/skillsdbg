@@ -198,15 +198,13 @@ mod tests {
         let ir = PromptIR {
             uri: "file:///test.rtpl".to_string(),
             version: 1,
-            nodes: vec![
-                IRNode {
-                    id: "RULE:GREETING".to_string(),
-                    kind: IRKind::Rule,
-                    label: Some("Greeting rule".to_string()),
-                    range: TextRange::new(0, 0, 1, 0),
-                    meta: IRNodeMeta::default(),
-                },
-            ],
+            nodes: vec![IRNode {
+                id: "RULE:GREETING".to_string(),
+                kind: IRKind::Rule,
+                label: Some("Greeting rule".to_string()),
+                range: TextRange::new(0, 0, 1, 0),
+                meta: IRNodeMeta::default(),
+            }],
             meta: None,
         };
 
@@ -223,7 +221,7 @@ mod tests {
         assert!(range.contains(10, 50));
         assert!(!range.contains(4, 0));
         assert!(!range.contains(11, 0));
-        assert!(!range.contains(5, 0) == false); // start is inclusive
+        assert!(range.contains(5, 0)); // start is inclusive
     }
 
     #[test]

@@ -1,5 +1,7 @@
 # Data Models
 
+> **Deeper reference:** see the full [Data Models section](../documentation/docs/models/index.md) on the MkDocs site for individual schemas (PromptIR, ProviderConfig, AnalysisConfig, PromptTrace, Diagnostics, CacheConfig, Telemetry) plus JSON examples. This file is the quick in-repo snapshot.
+
 PromptDbg shares structured data across crates via `prompt_ir`. This guide documents the primary types and how they are used by the language server, runtime, and UI.
 
 ## Provider configuration

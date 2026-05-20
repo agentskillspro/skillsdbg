@@ -1,5 +1,7 @@
 # Provider Configuration
 
+> **Deeper reference:** see the full [Providers section](../documentation/docs/guide/providers/index.md) on the MkDocs site for per-provider setup pages (OpenAI, Anthropic, custom HTTP, local) plus a provider comparison. This file is the quick in-repo snapshot.
+
 PromptDbg supports multiple LLM providers through a unified configuration system. This guide covers setup for each supported provider.
 
 ## Zero-config setup
