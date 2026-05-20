@@ -204,4 +204,4 @@ The `DebugConfig` struct controls all mode behavior:
 | `stop_on_entry` | `bool` | When `true`, pause before the first IR node |
 
 !!! warning "Full Mode Requires a Provider"
-    Full debug mode will fail if no LLM provider is configured. Ensure your provider settings are correct before starting a full debug session. See [Providers](../providers/) for configuration details.
+    Full debug mode will fail if no LLM provider is configured. Ensure your provider settings are correct before starting a full debug session. See [Providers](../providers/index.md) for configuration details.

@@ -3,6 +3,7 @@ name = "prompt_tests"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Integration and regression tests for PromptDbg"
 publish = false
 
