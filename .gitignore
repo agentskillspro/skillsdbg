@@ -3,3 +3,11 @@ memista.*
 *.usearch
 .vscode
 *.env
+
+# VS Code extension build artifacts
+editors/vscode/out/
+editors/vscode/node_modules/
+*.vsix
+
+# MkDocs build output
+documentation/site/
