@@ -1,12 +1,17 @@
 {
   "name": "promptdbg",
   "displayName": "PromptDbg",
-  "description": "Debug your LLM prompts - syntax highlighting, debugging, and analysis",
+  "description": "The IDE-grade debugger, language server, and static analyzer for LLM prompts. Breakpoints, traces, lint, and test generation for .prompt.rtpl files and Claude SKILL.md directories.",
   "version": "0.1.0",
   "publisher": "promptdbg",
+  "homepage": "https://promptdbg.dev",
+  "qna": "marketplace",
   "repository": {
     "type": "git",
     "url": "https://github.com/skelf-research/lmdbg"
+  },
+  "bugs": {
+    "url": "https://github.com/skelf-research/lmdbg/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -19,9 +24,19 @@
   "keywords": [
     "llm",
     "prompt",
-    "debugging",
-    "ai",
-    "templates"
+    "prompt engineering",
+    "prompt debugger",
+    "debugger",
+    "openai",
+    "anthropic",
+    "claude",
+    "ollama",
+    "language server",
+    "lsp",
+    "dap",
+    "skill",
+    "templates",
+    "lint"
   ],
   "activationEvents": [
     "onLanguage:prompt",

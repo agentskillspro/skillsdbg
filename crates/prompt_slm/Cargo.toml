@@ -1,10 +1,16 @@
 [package]
 name = "prompt_slm"
-description = "LLM-powered analysis for PromptDbg (IR generation, linting, tests)"
+description = "LLM-powered static analysis for prompts: IR generation, linting, test generation, autofixes, breakpoint suggestions. Part of PromptDbg."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["llm", "prompt", "lint", "analysis", "openai"]
+categories = ["development-tools::debugging", "api-bindings"]
 
 [dependencies]
 prompt_ir = { workspace = true }

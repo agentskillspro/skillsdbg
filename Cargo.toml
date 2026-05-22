@@ -17,6 +17,9 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/skelf-research/lmdbg"
+homepage = "https://promptdbg.dev"
+authors = ["PromptDbg Contributors"]
+rust-version = "1.75"
 
 [workspace.dependencies]
 # Serialization

@@ -1,10 +1,16 @@
 [package]
 name = "prompt_template"
-description = "Template parser and evaluator for PromptDbg"
+description = "Rust-style templating ({{ }}, {% if %}, {% for %}) with branch/variable tracing for LLM prompts. Part of PromptDbg."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["llm", "prompt", "template", "templating", "debugger"]
+categories = ["template-engine", "parser-implementations"]
 
 [dependencies]
 prompt_ir = { workspace = true }

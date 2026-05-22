@@ -1,10 +1,16 @@
 [package]
 name = "prompt_lsp"
-description = "Language Server Protocol implementation for PromptDbg"
+description = "tower-lsp Language Server Protocol implementation for .prompt.rtpl and SKILL.md files. Part of PromptDbg."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["llm", "prompt", "lsp", "debugger", "tower-lsp"]
+categories = ["development-tools::ide", "command-line-utilities"]
 
 [dependencies]
 prompt_ir = { workspace = true }
