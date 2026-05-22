@@ -1,3 +1,7 @@
+---
+description: PromptDbg Rust API reference — public types and functions across the eight workspace crates (prompt_ir, prompt_template, prompt_slm, prompt_runtime, prompt_lsp, prompt_dap, prompt_config, promptdbg).
+---
+
 # API Reference
 
 This section provides comprehensive documentation for all public APIs in the PromptDbg workspace. The project is organized as a Rust workspace with eight crates, each responsible for a distinct layer of functionality.

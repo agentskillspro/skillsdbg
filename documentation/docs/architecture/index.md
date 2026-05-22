@@ -1,3 +1,7 @@
+---
+description: PromptDbg architecture — the crate dependency graph, LSP and DAP protocol details, error handling model, data flow, and the security boundary between local code and provider APIs.
+---
+
 # Architecture
 
 PromptDbg is a developer toolchain that brings IDE-grade editing, debugging, and analysis to LLM prompt engineering. This section documents the internal architecture, design decisions, and protocol implementations that make this possible.

@@ -2,13 +2,23 @@
 hide:
   - navigation
   - toc
+description: PromptDbg is the IDE-grade debugger, language server, and static analyzer for LLM prompts. Breakpoints, traces, lint, and test generation — local-first, open-source, Rust-powered.
 ---
 
 # PromptDbg
 
-**Debug your LLM prompts like code** -- with breakpoints, traces, and static analysis.
+**The IDE-grade debugger, language server, and static analyzer for LLM prompts.**
+Breakpoints, structured traces, lint, and test generation for `.prompt.rtpl` files and Claude-style `SKILL.md` directories. Works with OpenAI, Anthropic, Ollama, and any OpenAI-compatible endpoint.
 
-PromptDbg treats LLM prompts as first-class programs. Edit structured `.prompt.rtpl` files with syntax-aware tooling, set breakpoints on rules and conditions, step through prompt execution, and trace exactly which instructions fire during every LLM call.
+[Quick start :material-arrow-right-thin:](getting-started/index.md){ .md-button .md-button--primary }
+[See the comparison :material-arrow-right-thin:](compare.md){ .md-button }
+[Read the FAQ :material-arrow-right-thin:](faq.md){ .md-button }
+
+---
+
+## What is PromptDbg?
+
+PromptDbg is a debugger for large-language-model prompts. It treats prompts as programs: you write them in structured `.prompt.rtpl` files (Rust-style templates with inline `@rule`, `@condition`, and `@breakpoint` annotations), the toolchain compiles them to a stable intermediate representation, and you debug them with the same primitives you use for code — breakpoints, stepping, scoped variable inspection, and structured execution traces. A `tower-lsp`-based language server powers in-editor diagnostics, outline trees, and code lenses. A Debug Adapter Protocol server drives the same debugger from VS Code, the CLI, or any DAP-aware editor. PromptDbg is written in Rust, ships as a single static binary, and runs entirely on your machine.
 
 ---
 
@@ -16,29 +26,29 @@ PromptDbg treats LLM prompts as first-class programs. Edit structured `.prompt.r
 
 <div class="grid cards" markdown>
 
--   **Structured Editing**
+-   :material-monitor-edit: **Structured Editing**
 
     ---
 
-    Prompts get outline trees, semantic tokens, code lenses, and diagnostics -- just like Rust or TypeScript files.
+    Outline trees, semantic tokens, code lenses, and diagnostics for `.prompt.rtpl` files and `SKILL.md` directories — just like Rust or TypeScript in your editor.
 
--   **Deterministic Debugging**
-
-    ---
-
-    Step through execution, halt on guardrails, inspect evaluated branches, and replay traces when regressions appear.
-
--   **LLM-Powered Analysis**
+-   :material-bug-check: **Deterministic Debugging**
 
     ---
 
-    An LLM analyzer handles IR generation, linting, test generation, and breakpoint suggestions to keep feedback loops fast.
+    Set breakpoints on rules and conditions, step through template branches, inspect scoped variables, and replay traces when regressions appear.
 
--   **Provider Flexibility**
+-   :material-magnify-scan: **LLM-Powered Analysis**
 
     ---
 
-    Swap between OpenAI, Anthropic, custom HTTP endpoints, or local models without rewriting prompts or tooling.
+    A fast model (gpt-4o-mini, Claude Haiku) handles IR generation, lint, autofix, breakpoint suggestion, and per-rule test generation.
+
+-   :material-swap-horizontal: **Provider Flexibility**
+
+    ---
+
+    OpenAI, Anthropic, Ollama, vLLM, LM Studio, or any OpenAI-compatible HTTP endpoint. Local-first; no third-party telemetry.
 
 </div>
 
@@ -49,22 +59,20 @@ PromptDbg treats LLM prompts as first-class programs. Edit structured `.prompt.r
 ### 1. Install
 
 ```bash
-git clone https://github.com/skelf-research/lmdbg.git
-cd promptdbg && cargo build --release
-export PATH="$PATH:$(pwd)/target/release"
+cargo install promptdbg
 ```
+
+Or build from source: `git clone https://github.com/skelf-research/lmdbg.git && cd lmdbg && cargo build --release`.
 
 ### 2. Set your API key
 
 ```bash
-export OPENAI_API_KEY="sk-..."   # or ANTHROPIC_API_KEY
+export OPENAI_API_KEY="sk-..."   # or ANTHROPIC_API_KEY, or PROMPTDBG_PROVIDER=local
 ```
 
 ### 3. Create a prompt
 
-Create `hello.prompt.rtpl`:
-
-```
+```rtpl title="hello.prompt.rtpl"
 // @rule RULE:GREETING
 You are a friendly assistant.
 
@@ -89,26 +97,43 @@ You are a friendly assistant.
 
 ```mermaid
 graph LR
-    A[.prompt.rtpl file] --> B[Template Engine]
-    B --> C[SLM Compiler]
+    A[.prompt.rtpl file] --> B[prompt_template]
+    B --> C[prompt_slm<br/>SLM compiler]
     C --> D[Prompt IR]
-    D --> E[LSP Features]
-    D --> F[Runtime]
-    F --> G[LLM Provider]
-    G --> H[Execution Trace]
+    D --> E[prompt_lsp<br/>editor features]
+    D --> F[prompt_runtime]
+    F --> G[Provider client]
+    G --> H[PromptTrace]
+    F --> I[prompt_dap<br/>debug session]
 ```
 
-1. **Template evaluation** -- Render the prompt with provided context variables
-2. **IR generation** -- The SLM compiler extracts rules, conditions, and breakpoints into a stable IR
-3. **Runtime execution** -- Send the rendered prompt to your LLM provider with trace instrumentation
-4. **Trace collection** -- Structured traces report which rules fired and where breakpoints triggered
+1. **Template evaluation** — `prompt_template` renders the file against your context, tracking every branch, variable access, and loop iteration.
+2. **IR generation** — `prompt_slm` calls a small fast model to compile rules, conditions, and breakpoints into a stable `PromptIR`.
+3. **Runtime execution** — `prompt_runtime` orchestrates the LLM call, instruments breakpoints, and produces a `PromptTrace`. The DAP server streams it to the editor; the CLI prints it.
+
+---
+
+## How does PromptDbg compare to LangSmith / Promptfoo / PromptLayer / Helicone?
+
+| | **PromptDbg** | LangSmith | Promptfoo | PromptLayer | Helicone |
+|---|---|---|---|---|---|
+| Primary job | Debug | Observe | Evaluate | Observe | Observe |
+| Breakpoints & step-debug | ✅ | — | — | — | — |
+| LSP / in-editor diagnostics | ✅ | — | — | — | — |
+| Self-hostable | ✅ | partial | ✅ | partial | ✅ |
+| License | MIT | proprietary | MIT | proprietary | Apache 2.0 |
+
+PromptDbg is debug-first; the others are observe-first or evaluate-first. They pair well — PromptDbg in development, an observability tool in production. See [Compare](compare.md) for the full table and per-tool guidance.
 
 ---
 
 ## Next Steps
 
-- [Getting Started](getting-started/index.md) -- Full installation and first prompt walkthrough
-- [User Guide](guide/index.md) -- Deep dives on templates, debugging, and providers
-- [CLI Reference](cli/index.md) -- All CLI commands and options
-- [VS Code Extension](vscode/index.md) -- Editor integration features
-- [API Reference](api/index.md) -- Rust library documentation for developers
+- [Getting Started](getting-started/index.md) — full installation, first prompt, troubleshooting.
+- [User Guide](guide/index.md) — templates, debugging, providers, analysis, caching.
+- [CLI Reference](cli/index.md) — all 14 subcommands with options and examples.
+- [VS Code Extension](vscode/index.md) — editor integration features.
+- [API Reference](api/index.md) — Rust library docs for embedding the runtime in your app.
+- [FAQ](faq.md) — common questions with detailed answers.
+- [Production use](production-use.md) — CI, caching, secrets, telemetry, redaction.
+- [Compare](compare.md) — feature-by-feature comparison with alternatives.

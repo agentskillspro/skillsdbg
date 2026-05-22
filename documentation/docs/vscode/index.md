@@ -1,3 +1,7 @@
+---
+description: The PromptDbg VS Code extension — gutter breakpoints, step-debug, outline tree, semantic tokens, code lenses, and inline diagnostics for LLM prompts.
+---
+
 # VS Code Extension
 
 The **PromptDbg VS Code Extension** brings the full power of PromptDbg directly into your editor. Debug prompt templates, set breakpoints, run tests, and analyze LLM interactions without leaving VS Code.

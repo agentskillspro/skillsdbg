@@ -1,3 +1,7 @@
+---
+description: PromptDbg data model reference — PromptIR, PromptTrace, ProviderConfig, AnalysisConfig, diagnostics, cache config, and telemetry schemas with JSON examples.
+---
+
 # Data Models
 
 This section documents the shared JSON schemas and Rust type definitions used throughout PromptDbg. These data models form the communication contract between the CLI, VS Code extension, language server, and provider integrations.

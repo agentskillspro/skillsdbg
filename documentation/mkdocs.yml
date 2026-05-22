@@ -1,6 +1,6 @@
 site_name: PromptDbg
 site_url: https://promptdbg.dev/docs
-site_description: Debug your LLM prompts like code - with breakpoints, traces, and analysis
+site_description: The IDE-grade debugger, language server, and static analyzer for LLM prompts. Breakpoints, traces, lint, and test generation for .prompt.rtpl files and Claude Skills.
 site_author: PromptDbg Team
 repo_url: https://github.com/skelf-research/lmdbg
 repo_name: skelf-research/lmdbg
@@ -115,6 +115,9 @@ copyright: Copyright &copy; 2025 PromptDbg Contributors
 nav:
   - Home:
     - index.md
+    - FAQ: faq.md
+    - Compare to alternatives: compare.md
+    - Production use: production-use.md
     - Changelog: changelog.md
     - License: license.md
   - Getting Started:

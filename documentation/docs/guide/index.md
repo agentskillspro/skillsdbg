@@ -1,3 +1,7 @@
+---
+description: Deep dives on the PromptDbg toolkit — template syntax, debugging modes, providers, lint rules, response caching, telemetry, and best practices for LLM prompt engineering.
+---
+
 # User Guide
 
 The PromptDbg User Guide covers everything you need to effectively debug, analyze, and optimize your LLM-powered applications. Each section focuses on a core capability of the toolkit.

@@ -1,3 +1,7 @@
+---
+description: PromptDbg CLI reference — all 14 subcommands for running, debugging, analyzing, linting, testing, and stepping through LLM prompts and Claude Skills from the terminal.
+---
+
 # CLI Reference
 
 ## Synopsis

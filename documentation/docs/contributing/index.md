@@ -1,5 +1,6 @@
 ---
 icon: material/hand-heart
+description: How to contribute to PromptDbg — local setup, code style, testing strategy, PR process, ADRs, and the current roadmap with post-0.1 priorities.
 ---
 
 # Contributing to PromptDbg

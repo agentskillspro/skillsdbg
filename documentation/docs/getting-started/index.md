@@ -1,5 +1,6 @@
 ---
 icon: material/rocket-launch
+description: Install PromptDbg, set up your LLM provider, and debug your first .prompt.rtpl file in under five minutes — VS Code or CLI.
 ---
 
 # Getting Started
