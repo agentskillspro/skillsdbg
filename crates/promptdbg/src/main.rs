@@ -150,6 +150,16 @@ enum Commands {
         format: String,
     },
 
+    /// Generate input contexts that exercise a prompt's branches (deterministic)
+    GenContexts {
+        /// Path to the prompt file
+        file: PathBuf,
+
+        /// Write the contexts JSON array here (prints to stdout if omitted)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+
     /// Run mutation testing on a prompt (mutation score over input contexts)
     Mutate {
         /// Path to the prompt file
@@ -184,6 +194,11 @@ enum Commands {
         /// JSON file with an array of context objects, shared across all prompts
         #[arg(long)]
         contexts: Option<PathBuf>,
+
+        /// Directory of per-prompt contexts: for `foo.prompt.rtpl`, uses
+        /// `<dir>/foo.contexts.json` when present (falls back to --contexts)
+        #[arg(long)]
+        contexts_dir: Option<PathBuf>,
 
         /// Also run mutation testing per prompt
         #[arg(long)]
@@ -353,6 +368,7 @@ async fn main() -> Result<()> {
             engine,
             format,
         } => coverage_cmd(&file, contexts.as_deref(), engine, &format).await,
+        Commands::GenContexts { file, out } => gen_contexts_cmd(&file, out.as_deref()),
         Commands::Mutate {
             file,
             contexts,
@@ -364,9 +380,10 @@ async fn main() -> Result<()> {
         Commands::Bench {
             dir,
             contexts,
+            contexts_dir,
             mutation,
             format,
-        } => bench_cmd(&dir, contexts.as_deref(), mutation, &format).await,
+        } => bench_cmd(&dir, contexts.as_deref(), contexts_dir.as_deref(), mutation, &format).await,
         Commands::Test { file, node, format } => {
             generate_tests(&file, node.as_deref(), &format).await
         }
@@ -700,16 +717,26 @@ fn collect_prompts(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+/// The base name of a prompt file, with `.prompt.rtpl`/`.rtpl` stripped.
+fn prompt_stem(file: &Path) -> String {
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    name.strip_suffix(".prompt.rtpl")
+        .or_else(|| name.strip_suffix(".rtpl"))
+        .unwrap_or(name)
+        .to_string()
+}
+
 async fn bench_cmd(
     dir: &Path,
     contexts_path: Option<&Path>,
+    contexts_dir: Option<&Path>,
     mutation: bool,
     format: &str,
 ) -> Result<()> {
     let mut files = Vec::new();
     collect_prompts(dir, &mut files)?;
     files.sort();
-    let contexts = load_contexts(contexts_path)?;
+    let shared_contexts = load_contexts(contexts_path)?;
 
     let mut rows = Vec::with_capacity(files.len());
     let mut skipped = 0usize;
@@ -722,6 +749,14 @@ async fn bench_cmd(
                 skipped += 1;
                 continue;
             }
+        };
+        // Prefer per-prompt contexts when a contexts dir is given.
+        let per_prompt = contexts_dir
+            .map(|d| d.join(format!("{}.contexts.json", prompt_stem(file))))
+            .filter(|p| p.exists());
+        let contexts = match &per_prompt {
+            Some(p) => load_contexts(Some(p.as_path()))?,
+            None => shared_contexts.clone(),
         };
         let ir = prompt_template::build_ir(&content, &uri, 1);
         // A single prompt that fails to render (e.g. a loop over a variable the shared
@@ -800,6 +835,22 @@ async fn generate_ir_cached(
     let ir = client.generate_ir(content, uri, 1).await?;
     prompt_runtime::global_cache().put_ir(content, ir.clone());
     Ok(ir)
+}
+
+fn gen_contexts_cmd(file: &Path, out: Option<&Path>) -> Result<()> {
+    let content = std::fs::read_to_string(file)
+        .with_context(|| format!("Failed to read file: {}", file.display()))?;
+    let contexts = prompt_template::generate_contexts(&content);
+    let json = serde_json::to_string_pretty(&contexts)?;
+    match out {
+        Some(path) => {
+            std::fs::write(path, &json)
+                .with_context(|| format!("Failed to write {}", path.display()))?;
+            info!("Wrote {} contexts to {}", contexts.len(), path.display());
+        }
+        None => println!("{json}"),
+    }
+    Ok(())
 }
 
 async fn coverage_cmd(
