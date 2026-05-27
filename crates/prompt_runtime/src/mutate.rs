@@ -390,6 +390,25 @@ mod tests {
     }
 
     #[test]
+    fn test_oracle_ablation_delta_on_annotation_only_mutation() {
+        use crate::diff::OutputOracle;
+        // Two top-level rules; dropping one leaves the rendered prompt unchanged
+        // (annotations are stripped from output) but changes the covered-rule set.
+        let t = "// @rule RULE:A\n// @rule RULE:B\nhello";
+        let ir = build_ir(t, "file:///t", 1);
+        let ctxs = [json!({})];
+        let trace = run_mutation_testing(&ir, t, &ctxs, &TraceOracle).unwrap();
+        let output = run_mutation_testing(&ir, t, &ctxs, &OutputOracle).unwrap();
+        // The structural oracle kills DropRule mutants the output oracle cannot see.
+        assert!(
+            trace.killed > output.killed,
+            "trace={} output={}",
+            trace.killed,
+            output.killed
+        );
+    }
+
+    #[test]
     fn test_mutation_score_improves_with_coverage() {
         let ir = build_ir(T, "file:///t", 1);
 

@@ -73,14 +73,20 @@ mod tests {
         assert!(result.output.contains("Deletion requires admin privileges"));
     }
 
-    /// Verify annotations are preserved (not removed from output).
+    /// Verify annotations are stripped from the rendered prompt (they are toolchain
+    /// metadata) but still parsed into the structure.
     #[test]
-    fn test_annotations_preserved() {
+    fn test_annotations_stripped_from_output_but_parsed() {
         let result = prompt_template::render(ANNOTATED_PROMPT, &annotated_context()).unwrap();
 
-        // Annotations should be preserved in output
-        assert!(result.output.contains("// @rule RULE:NO_HARMFUL_CONTENT"));
-        assert!(result.output.contains("// @breakpoint BP:USER_INPUT"));
+        // Annotation comment lines must NOT leak into the prompt the model sees.
+        assert!(!result.output.contains("// @rule RULE:NO_HARMFUL_CONTENT"));
+        assert!(!result.output.contains("// @breakpoint BP:USER_INPUT"));
+
+        // But they are still recoverable from the source as structured annotations.
+        let annotations = prompt_template::parse_annotations(ANNOTATED_PROMPT);
+        assert!(annotations.iter().any(|a| a.id == "RULE:NO_HARMFUL_CONTENT"));
+        assert!(annotations.iter().any(|a| a.id == "BP:USER_INPUT"));
     }
 
     /// Verify whitespace handling in output.

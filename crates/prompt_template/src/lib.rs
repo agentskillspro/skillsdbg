@@ -219,11 +219,13 @@ fn render_internal(template: &str, ctx: &mut RenderContext) -> Result<String, Te
         let line = lines[i];
         let trimmed = line.trim();
 
-        // Skip annotation comments
+        // Annotation comments are toolchain metadata, not prompt content. Record the
+        // line as covered (it sits in an active, taken region) for coverage analysis,
+        // but omit it from the rendered prompt the model actually sees. This also lets
+        // annotation-only mutations be invisible to an output oracle yet caught by the
+        // structural trace oracle.
         if trimmed.starts_with("// @") {
             ctx.rendered_lines.push(ctx.line_offset + i as u32);
-            output.push_str(line);
-            output.push('\n');
             i += 1;
             continue;
         }
