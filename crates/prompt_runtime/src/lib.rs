@@ -18,6 +18,7 @@ use thiserror::Error;
 pub mod cache;
 pub mod coverage;
 pub mod diff;
+pub mod lint;
 pub mod mutate;
 pub mod provider;
 pub mod skill_executor;
@@ -32,6 +33,7 @@ pub use diff::{
     behavior_signature, diff_traces, llm_judge_killed, resolve_applied, BehaviorSignature, Oracle,
     OutputOracle, TraceDiff, TraceOracle,
 };
+pub use lint::unreachable_rules;
 pub use mutate::{
     generate_mutants, run_mutation_testing, run_mutation_testing_default, Mutant, MutantStatus,
     MutationOperator, MutationReport, OperatorStats,

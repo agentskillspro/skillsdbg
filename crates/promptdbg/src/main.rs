@@ -592,23 +592,24 @@ async fn analyze_prompt(
         }
     };
 
-    let diagnostics = if no_lint {
-        Vec::new()
-    } else if let Some(client) = &client {
-        // For the IR-context ablation, lint against an empty IR so the only
-        // difference from the normal run is the presence of structural context.
-        let lint_ir = if ablate_ir {
-            info!("Running linter WITHOUT IR context (ablation)...");
-            prompt_ir::PromptIR::new(uri.clone(), 1)
+    // Deterministic static diagnostics (e.g. unreachable rules) always run, no provider.
+    let mut diagnostics = prompt_runtime::unreachable_rules(&ir, &content);
+    if !no_lint {
+        if let Some(client) = &client {
+            // For the IR-context ablation, lint against an empty IR so the only
+            // difference from the normal run is the presence of structural context.
+            let lint_ir = if ablate_ir {
+                info!("Running LLM linter WITHOUT IR context (ablation)...");
+                prompt_ir::PromptIR::new(uri.clone(), 1)
+            } else {
+                info!("Running LLM linter...");
+                ir.clone()
+            };
+            diagnostics.extend(client.lint(&content, &lint_ir).await.unwrap_or_default());
         } else {
-            info!("Running linter...");
-            ir.clone()
-        };
-        client.lint(&content, &lint_ir).await.unwrap_or_default()
-    } else {
-        info!("No provider configured; emitting IR only (lint skipped).");
-        Vec::new()
-    };
+            info!("No provider configured; static diagnostics only.");
+        }
+    }
 
     match format {
         "json" => {
