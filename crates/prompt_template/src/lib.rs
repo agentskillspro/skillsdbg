@@ -12,7 +12,7 @@ pub mod skill_directory;
 
 use std::collections::HashMap;
 
-use prompt_ir::{PromptDiagnostic, TextRange};
+use prompt_ir::{IRKind, IRMeta, IRNode, IRNodeMeta, PromptDiagnostic, PromptIR, TextRange};
 use serde_json::Value;
 use thiserror::Error;
 
@@ -52,6 +52,11 @@ pub struct RenderResult {
     pub variable_accesses: Vec<VariableAccess>,
     /// Loop iterations performed
     pub loop_iterations: Vec<LoopInfo>,
+    /// Absolute source line numbers (0-based) that were emitted, i.e. fell inside
+    /// a rendered region. A line inside a non-taken branch is absent. This is the
+    /// structural-coverage signal: an annotation node is structurally covered iff
+    /// its line appears here. Sorted ascending; loop bodies appear once.
+    pub rendered_lines: Vec<u32>,
 }
 
 /// Information about a branch taken during rendering.
@@ -124,7 +129,13 @@ struct RenderContext<'a> {
     variable_accesses: Vec<VariableAccess>,
     loop_iterations: Vec<LoopInfo>,
     warnings: Vec<String>,
+    rendered_lines: Vec<u32>,
     current_line: u32,
+    /// Absolute source line of the first line of the slice currently being
+    /// rendered. Control blocks recurse on substrings, so this offset is what
+    /// keeps recorded line numbers absolute (true to the original file) at any
+    /// nesting depth, rather than relative to the enclosing block.
+    line_offset: u32,
 }
 
 impl<'a> RenderContext<'a> {
@@ -136,7 +147,9 @@ impl<'a> RenderContext<'a> {
             variable_accesses: Vec::new(),
             loop_iterations: Vec::new(),
             warnings: Vec::new(),
+            rendered_lines: Vec::new(),
             current_line: 0,
+            line_offset: 0,
         }
     }
 
@@ -181,6 +194,10 @@ pub fn render(template: &str, context: &Value) -> Result<RenderResult, TemplateE
     let mut ctx = RenderContext::new(context);
     let output = render_internal(template, &mut ctx)?;
 
+    let mut rendered_lines = ctx.rendered_lines;
+    rendered_lines.sort_unstable();
+    rendered_lines.dedup();
+
     Ok(RenderResult {
         output,
         variables_used: ctx.variables_used,
@@ -188,6 +205,7 @@ pub fn render(template: &str, context: &Value) -> Result<RenderResult, TemplateE
         warnings: ctx.warnings,
         variable_accesses: ctx.variable_accesses,
         loop_iterations: ctx.loop_iterations,
+        rendered_lines,
     })
 }
 
@@ -197,12 +215,13 @@ fn render_internal(template: &str, ctx: &mut RenderContext) -> Result<String, Te
     let mut i = 0;
 
     while i < lines.len() {
-        ctx.current_line = i as u32;
+        ctx.current_line = ctx.line_offset + i as u32;
         let line = lines[i];
         let trimmed = line.trim();
 
         // Skip annotation comments
         if trimmed.starts_with("// @") {
+            ctx.rendered_lines.push(ctx.line_offset + i as u32);
             output.push_str(line);
             output.push('\n');
             i += 1;
@@ -218,7 +237,9 @@ fn render_internal(template: &str, ctx: &mut RenderContext) -> Result<String, Te
         }
 
         // Process variable interpolations
-        let processed_line = interpolate_variables(line, ctx, i as u32)?;
+        let abs_line = ctx.line_offset + i as u32;
+        ctx.rendered_lines.push(abs_line);
+        let processed_line = interpolate_variables(line, ctx, abs_line)?;
         output.push_str(&processed_line);
         output.push('\n');
 
@@ -292,6 +313,115 @@ fn parse_annotation_line(content: &str, line: u32) -> Option<Annotation> {
         attributes,
         range: TextRange::new(line, 0, line, content.len() as u32),
     })
+}
+
+/// Engine identifier recorded in [`prompt_ir::IRMeta`] for the deterministic
+/// annotation-based IR builder. Distinguishes it from the `"llm"` engine used by
+/// the SLM analysis path.
+pub const ANNOTATION_ENGINE: &str = "annotation";
+
+/// Build a deterministic [`PromptIR`] from a template's explicit annotations.
+///
+/// Unlike the LLM-backed `generate_ir`, this performs **no inference**: it maps every
+/// `// @rule` / `// @condition` / `// @breakpoint` / `// @provider` annotation to an IR
+/// node, in source order, so the same input always produces byte-identical IR. This is the
+/// reproducible foundation for coverage and mutation measurement, and it requires no
+/// provider or API key.
+///
+/// Annotation attributes are mapped onto [`IRNodeMeta`]:
+/// `category=` → `category`, `trigger=`/`triggers=` (comma-separated) → `triggers`,
+/// `conditionRef=`/`condition_ref=` → `condition_ref`, `priority=` (integer) → `priority`.
+/// All nodes are marked `inferred = false`.
+pub fn build_ir(template: &str, uri: impl Into<String>, version: i32) -> PromptIR {
+    let annotations = parse_annotations(template);
+    let mut nodes: Vec<IRNode> = Vec::with_capacity(annotations.len());
+    let mut warnings: Vec<String> = Vec::new();
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for ann in &annotations {
+        let kind = match ann.kind {
+            AnnotationKind::Rule => IRKind::Rule,
+            AnnotationKind::Condition => IRKind::Condition,
+            AnnotationKind::Breakpoint => IRKind::Breakpoint,
+            AnnotationKind::Provider => IRKind::Directive,
+        };
+
+        if !seen_ids.insert(ann.id.clone()) {
+            warnings.push(format!(
+                "duplicate node id '{}' at line {}",
+                ann.id,
+                ann.range.start_line + 1
+            ));
+        }
+
+        let triggers = ann
+            .attributes
+            .get("trigger")
+            .or_else(|| ann.attributes.get("triggers"))
+            .map(|s| {
+                s.split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let condition_ref = ann
+            .attributes
+            .get("conditionRef")
+            .or_else(|| ann.attributes.get("condition_ref"))
+            .cloned();
+
+        let priority = ann
+            .attributes
+            .get("priority")
+            .and_then(|p| p.parse::<i32>().ok());
+
+        nodes.push(IRNode {
+            id: ann.id.clone(),
+            kind,
+            label: None,
+            range: ann.range,
+            meta: IRNodeMeta {
+                category: ann.attributes.get("category").cloned(),
+                triggers,
+                condition_ref,
+                priority,
+                inferred: false,
+            },
+        });
+    }
+
+    // Flag breakpoint condition references that don't resolve to a condition node.
+    let condition_ids: std::collections::HashSet<&str> = nodes
+        .iter()
+        .filter(|n| n.kind == IRKind::Condition)
+        .map(|n| n.id.as_str())
+        .collect();
+    for node in &nodes {
+        if node.kind == IRKind::Breakpoint {
+            if let Some(cref) = &node.meta.condition_ref {
+                if !condition_ids.contains(cref.as_str()) {
+                    warnings.push(format!(
+                        "breakpoint '{}' references unknown condition '{}'",
+                        node.id, cref
+                    ));
+                }
+            }
+        }
+    }
+
+    PromptIR {
+        uri: uri.into(),
+        version,
+        nodes,
+        meta: Some(IRMeta {
+            parser_version: env!("CARGO_PKG_VERSION").to_string(),
+            confidence: 1.0,
+            engine: ANNOTATION_ENGINE.to_string(),
+            warnings,
+        }),
+    }
 }
 
 fn interpolate_variables(
@@ -410,6 +540,7 @@ fn process_if_block(
     let mut i = start + 1;
     let mut depth = 1;
     let mut in_else = false;
+    let mut else_line: Option<usize> = None;
     let mut if_content = String::new();
     let mut else_content = String::new();
 
@@ -425,6 +556,7 @@ fn process_if_block(
             depth += 1;
         } else if line.contains("{% else %}") && depth == 1 {
             in_else = true;
+            else_line = Some(i);
             i += 1;
             continue;
         }
@@ -453,25 +585,34 @@ fn process_if_block(
         "none"
     };
 
+    let base = ctx.line_offset;
     ctx.branches_taken.push(BranchInfo {
         condition: condition.to_string(),
         taken: condition_result,
-        range: TextRange::new(start as u32, 0, i as u32, 0),
-        condition_line: start as u32,
+        range: TextRange::new(base + start as u32, 0, base + i as u32, 0),
+        condition_line: base + start as u32,
         evaluated_value: Some(evaluated_value),
         branch_executed: branch_executed.to_string(),
     });
 
-    let content = if condition_result {
-        &if_content
+    // Absolute source line of the first line of the branch body we are about to
+    // render: the line after `{% if %}` for the if-side, or after `{% else %}`.
+    let (content, body_offset) = if condition_result {
+        (&if_content, base + start as u32 + 1)
     } else {
-        &else_content
+        let else_offset = else_line
+            .map(|l| base + l as u32 + 1)
+            .unwrap_or(base + start as u32 + 1);
+        (&else_content, else_offset)
     };
 
-    // Recursively render the chosen branch
+    // Recursively render the chosen branch with the offset pointing at its
+    // absolute start, then restore so sibling content keeps the parent offset.
     let mut output = String::new();
     if !content.is_empty() {
+        ctx.line_offset = body_offset;
         output = render_internal(content, ctx)?;
+        ctx.line_offset = base;
         output.push('\n');
     }
 
@@ -537,12 +678,17 @@ fn process_for_block(
     };
 
     // Record loop info
+    let base = ctx.line_offset;
     ctx.loop_iterations.push(LoopInfo {
         variable: var_name.to_string(),
         collection: collection_name.to_string(),
         iteration_count: items.len(),
-        range: TextRange::new(start as u32, 0, i as u32, 0),
+        range: TextRange::new(base + start as u32, 0, base + i as u32, 0),
     });
+
+    // The loop body begins on the line after `{% for %}`; every iteration maps
+    // back to the same absolute source lines.
+    let body_offset = base + start as u32 + 1;
 
     // Iterate and render
     let mut output = String::new();
@@ -558,6 +704,7 @@ fn process_for_block(
         };
 
         let mut inner_ctx = RenderContext::new(&loop_context);
+        inner_ctx.line_offset = body_offset;
         let rendered = render_internal(&loop_content, &mut inner_ctx)?;
         output.push_str(&rendered);
         output.push('\n');
@@ -567,6 +714,7 @@ fn process_for_block(
         ctx.variable_accesses.extend(inner_ctx.variable_accesses);
         ctx.branches_taken.extend(inner_ctx.branches_taken);
         ctx.loop_iterations.extend(inner_ctx.loop_iterations);
+        ctx.rendered_lines.extend(inner_ctx.rendered_lines);
     }
 
     Ok((i + 1, output))
@@ -1261,5 +1409,133 @@ Line 4"#;
         // The if block starts at line 1
         assert_eq!(result.branches_taken[0].condition_line, 1);
         assert_eq!(result.branches_taken[0].range.start_line, 1);
+    }
+
+    #[test]
+    fn test_nested_branch_absolute_line_numbers() {
+        // Lines (0-based):
+        // 0 {% if level1 %}
+        // 1 Level 1 entered
+        // 2 {% if level2 %}
+        // 3 Level 2 entered
+        // 4 {% else %}
+        // 5 Level 2 else
+        // 6 {% endif %}
+        // 7 {% else %}
+        // 8 Level 1 else
+        // 9 {% endif %}
+        let template = "{% if level1 %}\nLevel 1 entered\n{% if level2 %}\nLevel 2 entered\n{% else %}\nLevel 2 else\n{% endif %}\n{% else %}\nLevel 1 else\n{% endif %}";
+
+        let ctx = json!({ "level1": true, "level2": false });
+        let result = render(template, &ctx).unwrap();
+        // Outer if is at absolute line 0.
+        assert_eq!(result.branches_taken[0].condition_line, 0);
+        // Inner if is at absolute line 2 (previously reported relative line 1).
+        assert_eq!(result.branches_taken[1].condition_line, 2);
+        assert_eq!(result.branches_taken[1].branch_executed, "else");
+        // The inner else block (range end) spans to the inner {% endif %} at line 6.
+        assert_eq!(result.branches_taken[1].range.start_line, 2);
+    }
+
+    #[test]
+    fn test_nested_variable_access_absolute_line() {
+        // 0 {% if show %}
+        // 1 Hello {{ name }}
+        // 2 {% endif %}
+        let template = "{% if show %}\nHello {{ name }}\n{% endif %}";
+        let ctx = json!({ "show": true, "name": "Ada" });
+        let result = render(template, &ctx).unwrap();
+        let access = result
+            .variable_accesses
+            .iter()
+            .find(|a| a.name == "name")
+            .expect("name access recorded");
+        assert_eq!(access.line, 1);
+    }
+
+    #[test]
+    fn test_rendered_lines_excludes_untaken_branch() {
+        // 0 {% if admin %}
+        // 1 // @rule RULE:ADMIN
+        // 2 admin text
+        // 3 {% else %}
+        // 4 // @rule RULE:USER
+        // 5 user text
+        // 6 {% endif %}
+        let template = "{% if admin %}\n// @rule RULE:ADMIN\nadmin text\n{% else %}\n// @rule RULE:USER\nuser text\n{% endif %}";
+
+        let admin = render(template, &json!({ "admin": true })).unwrap();
+        assert!(admin.rendered_lines.contains(&1)); // RULE:ADMIN annotation rendered
+        assert!(admin.rendered_lines.contains(&2));
+        assert!(!admin.rendered_lines.contains(&4)); // RULE:USER in untaken else
+        assert!(!admin.rendered_lines.contains(&5));
+
+        let user = render(template, &json!({ "admin": false })).unwrap();
+        assert!(user.rendered_lines.contains(&4)); // RULE:USER annotation rendered
+        assert!(!user.rendered_lines.contains(&1)); // RULE:ADMIN in untaken if
+    }
+
+    const ANNOTATED: &str = r#"// @rule RULE:GREETING category=style
+// @provider openai model=gpt-4o-mini
+You are a friendly assistant.
+// @condition CONDITION:ADMIN
+// @rule RULE:ADMIN_TONE category=tone trigger=topic:code,topic:ops priority=10
+// @breakpoint BREAKPOINT:BEFORE_ANSWER conditionRef=CONDITION:ADMIN
+Now answer."#;
+
+    #[test]
+    fn test_build_ir_kinds_and_count() {
+        let ir = build_ir(ANNOTATED, "file:///t.rtpl", 1);
+        assert_eq!(ir.rules().len(), 2);
+        assert_eq!(ir.conditions().len(), 1);
+        assert_eq!(ir.breakpoints().len(), 1);
+        // The @provider annotation becomes a Directive node.
+        assert_eq!(ir.nodes_by_kind(IRKind::Directive).len(), 1);
+        assert_eq!(ir.nodes.len(), 5);
+    }
+
+    #[test]
+    fn test_build_ir_attribute_mapping() {
+        let ir = build_ir(ANNOTATED, "file:///t.rtpl", 1);
+        let admin = ir.find_node("RULE:ADMIN_TONE").unwrap();
+        assert_eq!(admin.meta.category.as_deref(), Some("tone"));
+        assert_eq!(admin.meta.priority, Some(10));
+        assert_eq!(admin.meta.triggers, vec!["topic:code", "topic:ops"]);
+        assert!(!admin.meta.inferred);
+
+        let bp = ir.find_node("BREAKPOINT:BEFORE_ANSWER").unwrap();
+        assert_eq!(bp.meta.condition_ref.as_deref(), Some("CONDITION:ADMIN"));
+    }
+
+    #[test]
+    fn test_build_ir_meta_is_deterministic_annotation_engine() {
+        let ir = build_ir(ANNOTATED, "file:///t.rtpl", 1);
+        let meta = ir.meta.as_ref().unwrap();
+        assert_eq!(meta.engine, ANNOTATION_ENGINE);
+        assert_eq!(meta.confidence, 1.0);
+        assert!(meta.warnings.is_empty());
+    }
+
+    #[test]
+    fn test_build_ir_is_byte_identical_across_runs() {
+        let a = serde_json::to_string(&build_ir(ANNOTATED, "file:///t.rtpl", 1)).unwrap();
+        let b = serde_json::to_string(&build_ir(ANNOTATED, "file:///t.rtpl", 1)).unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn test_build_ir_warns_on_dangling_condition_ref() {
+        let src = "// @breakpoint BREAKPOINT:X conditionRef=CONDITION:MISSING\nhi";
+        let ir = build_ir(src, "file:///t.rtpl", 1);
+        let warnings = &ir.meta.as_ref().unwrap().warnings;
+        assert!(warnings.iter().any(|w| w.contains("unknown condition")));
+    }
+
+    #[test]
+    fn test_build_ir_warns_on_duplicate_ids() {
+        let src = "// @rule RULE:DUP\n// @rule RULE:DUP\nhi";
+        let ir = build_ir(src, "file:///t.rtpl", 1);
+        let warnings = &ir.meta.as_ref().unwrap().warnings;
+        assert!(warnings.iter().any(|w| w.contains("duplicate node id")));
     }
 }

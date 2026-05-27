@@ -10,6 +10,9 @@ pub enum ProviderKind {
     Anthropic,
     CustomHttp,
     Local,
+    /// Ollama Cloud: hosted open models behind the OpenAI-compatible
+    /// endpoint at `https://ollama.com/v1`, authenticated with `OLLAMA_API_KEY`.
+    OllamaCloud,
 }
 
 impl std::fmt::Display for ProviderKind {
@@ -19,6 +22,7 @@ impl std::fmt::Display for ProviderKind {
             ProviderKind::Anthropic => write!(f, "Anthropic"),
             ProviderKind::CustomHttp => write!(f, "CustomHttp"),
             ProviderKind::Local => write!(f, "Local"),
+            ProviderKind::OllamaCloud => write!(f, "OllamaCloud"),
         }
     }
 }
@@ -78,7 +82,7 @@ pub struct AnalysisConfig {
 }
 
 fn default_analysis_timeout() -> u64 {
-    10000
+    60000
 }
 
 impl Default for AnalysisConfig {
@@ -104,7 +108,9 @@ impl From<&ProviderConfig> for AnalysisConfig {
             api_key_env: config.api_key_env.clone(),
             endpoint: config.endpoint.clone(),
             temperature: 0.0,
-            timeout_ms: default_analysis_timeout(),
+            // Inherit the (usually larger) provider timeout; cloud-hosted open models
+            // can take well over the analysis default to return a full IR.
+            timeout_ms: config.timeout_ms.max(default_analysis_timeout()),
         }
     }
 }

@@ -13,7 +13,7 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum ConfigError {
-    #[error("No provider configured.\n\nTo fix this, set one of these environment variables:\n  export OPENAI_API_KEY=\"sk-...\"\n  export ANTHROPIC_API_KEY=\"sk-ant-...\"")]
+    #[error("No provider configured.\n\nTo fix this, set one of these environment variables:\n  export OPENAI_API_KEY=\"sk-...\"\n  export ANTHROPIC_API_KEY=\"sk-ant-...\"\n  export OLLAMA_API_KEY=\"...\"  # Ollama Cloud (open models)")]
     NoProvider,
 
     #[error(
@@ -43,7 +43,7 @@ pub enum ConfigError {
     #[error("Invalid timeout value: {value}ms (must be between 1000 and 300000)\n\nTo fix this, use a value like:\n  timeout_ms = 30000")]
     InvalidTimeout { value: u64 },
 
-    #[error("Unknown provider: {provider}\n\nSupported providers: openai, anthropic, custom_http, local")]
+    #[error("Unknown provider: {provider}\n\nSupported providers: openai, anthropic, custom_http, local, ollama_cloud")]
     UnknownProvider { provider: String },
 }
 
@@ -74,12 +74,13 @@ pub fn validate_config(config: &ProviderConfig) -> Result<ValidationResult, Conf
                 );
             }
         }
-        ProviderKind::OpenAI | ProviderKind::Anthropic => {
+        ProviderKind::OpenAI | ProviderKind::Anthropic | ProviderKind::OllamaCloud => {
             // Check API key availability
             if config.api_key.is_none() && config.api_key_env.is_none() {
                 let env_var = match config.provider {
                     ProviderKind::OpenAI => "OPENAI_API_KEY",
                     ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
+                    ProviderKind::OllamaCloud => "OLLAMA_API_KEY",
                     _ => "API_KEY",
                 };
                 return Err(ConfigError::ApiKeyNotFound {
@@ -133,6 +134,11 @@ const AUTO_DETECT_ORDER: &[AutoDetect] = &[
         env_var: "ANTHROPIC_API_KEY",
         provider: ProviderKind::Anthropic,
         default_model: "claude-sonnet-4-20250514",
+    },
+    AutoDetect {
+        env_var: "OLLAMA_API_KEY",
+        provider: ProviderKind::OllamaCloud,
+        default_model: "gpt-oss:120b",
     },
 ];
 
