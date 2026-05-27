@@ -113,6 +113,11 @@ enum Commands {
         /// contribution of the IR to the linter's findings
         #[arg(long)]
         ablate_ir: bool,
+
+        /// Skip the deterministic static lint (e.g. unreachable-rule), leaving only
+        /// the LLM diagnostics — used to isolate the LLM linter in studies
+        #[arg(long)]
+        no_static_lint: bool,
     },
 
     /// Render a prompt template (no LLM call)
@@ -355,7 +360,8 @@ async fn main() -> Result<()> {
             engine,
             no_lint,
             ablate_ir,
-        } => analyze_prompt(&file, &format, engine, no_lint, ablate_ir).await,
+            no_static_lint,
+        } => analyze_prompt(&file, &format, engine, no_lint, ablate_ir, no_static_lint).await,
         Commands::Render {
             file,
             context,
@@ -567,6 +573,7 @@ async fn analyze_prompt(
     engine: IrEngine,
     no_lint: bool,
     ablate_ir: bool,
+    no_static_lint: bool,
 ) -> Result<()> {
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
@@ -592,8 +599,12 @@ async fn analyze_prompt(
         }
     };
 
-    // Deterministic static diagnostics (e.g. unreachable rules) always run, no provider.
-    let mut diagnostics = prompt_runtime::unreachable_rules(&ir, &content);
+    // Deterministic static diagnostics (e.g. unreachable rules), provider-free.
+    let mut diagnostics = if no_static_lint {
+        Vec::new()
+    } else {
+        prompt_runtime::unreachable_rules(&ir, &content)
+    };
     if !no_lint {
         if let Some(client) = &client {
             // For the IR-context ablation, lint against an empty IR so the only
