@@ -26,8 +26,50 @@ pub struct BehaviorSignature {
     pub output: String,
     /// Rules whose source line fell inside a rendered region.
     pub covered_rules: BTreeSet<String>,
+    /// Covered rules that actually "win" after conflict resolution (see
+    /// [`resolve_applied`]). Including this makes rule priority/category/order
+    /// behaviorally observable, so metadata mutations are no longer equivalent.
+    pub applied_rules: BTreeSet<String>,
     /// Branch outcomes observed: `{% if %}` line (0-based) → taken.
     pub branch_outcomes: BTreeMap<u32, bool>,
+}
+
+/// Resolve which covered rules are *applied* vs *shadowed*.
+///
+/// Rules carrying the same `category` conflict; the one with the highest `priority`
+/// (ties broken by earliest source line) wins and is applied, the rest are shadowed.
+/// Rules without a category do not conflict and are always applied. This models
+/// prompt rule precedence and is what makes `ChangePriority` / `ChangeCategory` /
+/// (order-breaking) `SwapRules` mutations observable.
+pub fn resolve_applied(ir: &PromptIR, covered: &BTreeSet<String>) -> BTreeSet<String> {
+    use std::collections::BTreeMap as Map;
+    let mut by_cat: Map<String, Vec<(i32, u32, String)>> = Map::new();
+    let mut applied = BTreeSet::new();
+
+    for node in &ir.nodes {
+        if node.kind != IRKind::Rule || !covered.contains(&node.id) {
+            continue;
+        }
+        match &node.meta.category {
+            Some(cat) => by_cat.entry(cat.clone()).or_default().push((
+                node.meta.priority.unwrap_or(0),
+                node.range.start_line,
+                node.id.clone(),
+            )),
+            None => {
+                applied.insert(node.id.clone());
+            }
+        }
+    }
+
+    for (_cat, mut rules) in by_cat {
+        // Highest priority wins; ties broken by earliest source line.
+        rules.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        if let Some((_, _, id)) = rules.first() {
+            applied.insert(id.clone());
+        }
+    }
+    applied
 }
 
 /// Compute the behavior signature of `template` (with structure `ir`) on `context`.
@@ -39,12 +81,14 @@ pub fn behavior_signature(
     let render = prompt_template::render(template, context)?;
     let rendered: BTreeSet<u32> = render.rendered_lines.iter().copied().collect();
 
-    let covered_rules = ir
+    let covered_rules: BTreeSet<String> = ir
         .nodes
         .iter()
         .filter(|n| n.kind == IRKind::Rule && rendered.contains(&n.range.start_line))
         .map(|n| n.id.clone())
         .collect();
+
+    let applied_rules = resolve_applied(ir, &covered_rules);
 
     let branch_outcomes = render
         .branches_taken
@@ -55,6 +99,7 @@ pub fn behavior_signature(
     Ok(BehaviorSignature {
         output: render.output,
         covered_rules,
+        applied_rules,
         branch_outcomes,
     })
 }
@@ -159,6 +204,27 @@ mod tests {
         assert!(!off.covered_rules.contains("RULE:B"));
         assert!(TraceOracle.killed(&on, &off));
         assert!(OutputOracle.killed(&on, &off));
+    }
+
+    #[test]
+    fn test_resolve_applied_shadows_lower_priority_same_category() {
+        // Two style rules; the higher-priority one wins, the other is shadowed.
+        let t = "// @rule RULE:LOW category=style priority=1\n// @rule RULE:HIGH category=style priority=9\nhi";
+        let ir = build_ir(t, "file:///t", 1);
+        let covered: BTreeSet<String> =
+            ["RULE:LOW", "RULE:HIGH"].iter().map(|s| s.to_string()).collect();
+        let applied = resolve_applied(&ir, &covered);
+        assert!(applied.contains("RULE:HIGH"));
+        assert!(!applied.contains("RULE:LOW"));
+    }
+
+    #[test]
+    fn test_uncategorized_rules_never_shadowed() {
+        let t = "// @rule RULE:A\n// @rule RULE:B\nhi";
+        let ir = build_ir(t, "file:///t", 1);
+        let covered: BTreeSet<String> = ["RULE:A", "RULE:B"].iter().map(|s| s.to_string()).collect();
+        let applied = resolve_applied(&ir, &covered);
+        assert_eq!(applied.len(), 2);
     }
 
     #[test]

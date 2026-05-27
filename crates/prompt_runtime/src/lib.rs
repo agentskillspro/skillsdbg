@@ -29,8 +29,8 @@ pub use cache::{
 };
 pub use coverage::{compute_coverage, BranchCoverage, CoverageReport};
 pub use diff::{
-    behavior_signature, diff_traces, llm_judge_killed, BehaviorSignature, Oracle, OutputOracle,
-    TraceDiff, TraceOracle,
+    behavior_signature, diff_traces, llm_judge_killed, resolve_applied, BehaviorSignature, Oracle,
+    OutputOracle, TraceDiff, TraceOracle,
 };
 pub use mutate::{
     generate_mutants, run_mutation_testing, run_mutation_testing_default, Mutant, MutantStatus,

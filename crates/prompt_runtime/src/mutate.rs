@@ -409,6 +409,18 @@ mod tests {
     }
 
     #[test]
+    fn test_change_priority_now_observable() {
+        // Two same-category rules: LOW(1) is shadowed by HIGH(9). Bumping LOW's
+        // priority makes it the category winner, changing the applied-rule set, so a
+        // ChangePriority mutant is now killed (was equivalent before resolution).
+        let t = "// @rule RULE:LOW category=style priority=1\n// @rule RULE:HIGH category=style priority=9\nhi";
+        let ir = build_ir(t, "file:///t", 1);
+        let report = run_mutation_testing_default(&ir, t, &[json!({})]).unwrap();
+        let cp = report.by_operator.get("ChangePriority").expect("ChangePriority op");
+        assert!(cp.killed >= 1, "expected >=1 ChangePriority kill, got {}", cp.killed);
+    }
+
+    #[test]
     fn test_mutation_score_improves_with_coverage() {
         let ir = build_ir(T, "file:///t", 1);
 
