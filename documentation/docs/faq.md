@@ -157,4 +157,3 @@ prompt_config = "0.1"
 - 🐛 **Bug reports** — [open an issue](https://github.com/skelf-research/lmdbg/issues) using the bug-report template.
 - 💡 **Feature requests** — issues with the feature-request template, or start a [Discussion](https://github.com/skelf-research/lmdbg/discussions) if you want to scope it first.
 - 💬 **Questions** — [GitHub Discussions](https://github.com/skelf-research/lmdbg/discussions).
-- 🔒 **Security disclosure** — see [`SECURITY.md`](https://github.com/skelf-research/lmdbg/blob/main/SECURITY.md) for the private channel.

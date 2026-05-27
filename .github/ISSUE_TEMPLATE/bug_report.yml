@@ -1,0 +1,111 @@
+name: Bug report
+description: Report a bug or unexpected behaviour in PromptDbg.
+title: "[bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report. Please fill in as much detail as you can — incomplete reports usually round-trip a couple of times before they can be acted on.
+
+        Before filing, please:
+        - Confirm you're on the latest release (`promptdbg --version`).
+        - Search [existing issues](https://github.com/skelf-research/lmdbg/issues?q=is%3Aissue) to avoid duplicates.
+        - For security vulnerabilities, use [private vulnerability reporting](https://github.com/skelf-research/lmdbg/security/advisories/new) instead of this template.
+
+  - type: input
+    id: version
+    attributes:
+      label: PromptDbg version
+      description: Output of `promptdbg --version`.
+      placeholder: "promptdbg 0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Which surface is affected?
+      description: Where did you hit this?
+      multiple: true
+      options:
+        - CLI (`promptdbg ...`)
+        - VS Code extension
+        - Language Server (LSP)
+        - Debug Adapter (DAP)
+        - Rust library (embedded use)
+        - Documentation site
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Which provider were you using?
+      options:
+        - OpenAI
+        - Anthropic
+        - Ollama (local)
+        - vLLM / LM Studio / other OpenAI-compatible
+        - Custom HTTP
+        - None (template-only / render mode)
+        - Not applicable
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system & version
+      placeholder: "macOS 14.5 / Ubuntu 22.04 / Windows 11"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug. What did you observe?
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: |
+        Smallest possible reproduction — ideally a `.prompt.rtpl` snippet plus the exact command you ran. If the bug only triggers on a specific file, attach or paste the file contents.
+      placeholder: |
+        ```rtpl
+        // hello.prompt.rtpl
+        // @rule RULE:GREETING
+        Hello {{ user }}
+        ```
+
+        ```bash
+        $ promptdbg debug hello.prompt.rtpl --context '{"user":"world"}'
+        ```
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      description: Run with `-v` for verbose logs. Redact any API keys or sensitive prompt content before pasting.
+      render: shell
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Anything else?
+      description: Workarounds you've tried, related issues, screenshots, etc.

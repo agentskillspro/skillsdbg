@@ -321,8 +321,6 @@ Full milestones: [docs/roadmap.md](docs/roadmap.md) (in-repo) · [promptdbg.dev/
 - 💬 [GitHub Discussions](https://github.com/skelf-research/lmdbg/discussions) — questions, ideas, show-and-tell.
 - 🐛 [Issues](https://github.com/skelf-research/lmdbg/issues) — bug reports and feature requests (use the templates).
 - 📓 [Contributing guide](CONTRIBUTING.md) — local setup, code style, PR process.
-- 📜 [Code of Conduct](CODE_OF_CONDUCT.md) — Contributor Covenant 2.1.
-- 🔒 [Security policy](SECURITY.md) — private disclosure of vulnerabilities.
 - 📰 [Changelog](CHANGELOG.md) — release history, Keep-a-Changelog format.
 
 ## License

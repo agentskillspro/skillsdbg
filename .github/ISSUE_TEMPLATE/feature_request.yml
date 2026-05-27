@@ -1,0 +1,58 @@
+name: Feature request
+description: Suggest a new capability or improvement for PromptDbg.
+title: "[feature] "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the feature idea! For bigger changes — new providers, new debug modes, new editor integrations — it's often quicker to scope the design via a [Discussion](https://github.com/skelf-research/lmdbg/discussions) first. Smaller, focused requests work well here.
+
+        Check the [roadmap](https://github.com/skelf-research/lmdbg/blob/main/docs/roadmap.md) — your idea may already be on the list.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: |
+        Describe the situation you're hitting. "I want feature X" works less well than "When I'm doing Y, X happens, which makes Z hard."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How would you like PromptDbg to behave?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you tried any workarounds? Any other tools that do this well?
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Which surface would this touch?
+      multiple: true
+      options:
+        - CLI (`promptdbg ...`)
+        - VS Code extension
+        - Language Server (LSP)
+        - Debug Adapter (DAP)
+        - Rust library API
+        - Template syntax / IR
+        - Provider integration
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Anything else?
+      description: Sketches, code snippets, screenshots, links to similar features in other tools.
