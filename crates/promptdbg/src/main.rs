@@ -712,15 +712,33 @@ async fn bench_cmd(
     let contexts = load_contexts(contexts_path)?;
 
     let mut rows = Vec::with_capacity(files.len());
+    let mut skipped = 0usize;
     for file in &files {
-        let content = std::fs::read_to_string(file)
-            .with_context(|| format!("Failed to read file: {}", file.display()))?;
         let uri = file.display().to_string();
+        let content = match std::fs::read_to_string(file) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skip {uri}: {e}");
+                skipped += 1;
+                continue;
+            }
+        };
         let ir = prompt_template::build_ir(&content, &uri, 1);
-        let cov = prompt_runtime::compute_coverage(&ir, &content, &contexts).await?;
+        // A single prompt that fails to render (e.g. a loop over a variable the shared
+        // contexts don't define) must not abort the whole corpus run.
+        let cov = match prompt_runtime::compute_coverage(&ir, &content, &contexts).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skip {uri}: {e}");
+                skipped += 1;
+                continue;
+            }
+        };
         let (mutation_score, total_mutants, killed_mutants) = if mutation {
-            let m = prompt_runtime::run_mutation_testing_default(&ir, &content, &contexts)?;
-            (Some(m.mutation_score), Some(m.total_mutants), Some(m.killed))
+            match prompt_runtime::run_mutation_testing_default(&ir, &content, &contexts) {
+                Ok(m) => (Some(m.mutation_score), Some(m.total_mutants), Some(m.killed)),
+                Err(_) => (None, None, None),
+            }
         } else {
             (None, None, None)
         };
@@ -737,6 +755,9 @@ async fn bench_cmd(
             total_mutants,
             killed_mutants,
         });
+    }
+    if skipped > 0 {
+        eprintln!("bench: {} prompt(s) measured, {} skipped", rows.len(), skipped);
     }
 
     match format {
