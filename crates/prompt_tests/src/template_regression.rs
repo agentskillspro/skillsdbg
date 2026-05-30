@@ -85,7 +85,9 @@ mod tests {
 
         // But they are still recoverable from the source as structured annotations.
         let annotations = prompt_template::parse_annotations(ANNOTATED_PROMPT);
-        assert!(annotations.iter().any(|a| a.id == "RULE:NO_HARMFUL_CONTENT"));
+        assert!(annotations
+            .iter()
+            .any(|a| a.id == "RULE:NO_HARMFUL_CONTENT"));
         assert!(annotations.iter().any(|a| a.id == "BP:USER_INPUT"));
     }
 

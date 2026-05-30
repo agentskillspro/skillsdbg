@@ -389,7 +389,16 @@ async fn main() -> Result<()> {
             contexts_dir,
             mutation,
             format,
-        } => bench_cmd(&dir, contexts.as_deref(), contexts_dir.as_deref(), mutation, &format).await,
+        } => {
+            bench_cmd(
+                &dir,
+                contexts.as_deref(),
+                contexts_dir.as_deref(),
+                mutation,
+                &format,
+            )
+            .await
+        }
         Commands::Test { file, node, format } => {
             generate_tests(&file, node.as_deref(), &format).await
         }
@@ -590,8 +599,8 @@ async fn analyze_prompt(
             (ir, client)
         }
         IrEngine::Llm => {
-            let provider_config = auto_detect_provider()
-                .ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+            let provider_config =
+                auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
             let analysis_client = AnalysisClient::new(AnalysisConfig::from(&provider_config))?;
             info!("Generating IR...");
             let ir = generate_ir_cached(&analysis_client, &content, &uri).await?;
@@ -783,7 +792,11 @@ async fn bench_cmd(
         };
         let (mutation_score, total_mutants, killed_mutants) = if mutation {
             match prompt_runtime::run_mutation_testing_default(&ir, &content, &contexts) {
-                Ok(m) => (Some(m.mutation_score), Some(m.total_mutants), Some(m.killed)),
+                Ok(m) => (
+                    Some(m.mutation_score),
+                    Some(m.total_mutants),
+                    Some(m.killed),
+                ),
                 Err(_) => (None, None, None),
             }
         } else {
@@ -804,7 +817,11 @@ async fn bench_cmd(
         });
     }
     if skipped > 0 {
-        eprintln!("bench: {} prompt(s) measured, {} skipped", rows.len(), skipped);
+        eprintln!(
+            "bench: {} prompt(s) measured, {} skipped",
+            rows.len(),
+            skipped
+        );
     }
 
     match format {

@@ -312,7 +312,9 @@ pub fn run_mutation_testing(
             }
         }
 
-        let stats = by_operator.entry(mutant.operator.as_str().to_string()).or_default();
+        let stats = by_operator
+            .entry(mutant.operator.as_str().to_string())
+            .or_default();
         stats.total += 1;
         if killed {
             stats.killed += 1;
@@ -416,8 +418,15 @@ mod tests {
         let t = "// @rule RULE:LOW category=style priority=1\n// @rule RULE:HIGH category=style priority=9\nhi";
         let ir = build_ir(t, "file:///t", 1);
         let report = run_mutation_testing_default(&ir, t, &[json!({})]).unwrap();
-        let cp = report.by_operator.get("ChangePriority").expect("ChangePriority op");
-        assert!(cp.killed >= 1, "expected >=1 ChangePriority kill, got {}", cp.killed);
+        let cp = report
+            .by_operator
+            .get("ChangePriority")
+            .expect("ChangePriority op");
+        assert!(
+            cp.killed >= 1,
+            "expected >=1 ChangePriority kill, got {}",
+            cp.killed
+        );
     }
 
     #[test]

@@ -211,8 +211,10 @@ mod tests {
         // Two style rules; the higher-priority one wins, the other is shadowed.
         let t = "// @rule RULE:LOW category=style priority=1\n// @rule RULE:HIGH category=style priority=9\nhi";
         let ir = build_ir(t, "file:///t", 1);
-        let covered: BTreeSet<String> =
-            ["RULE:LOW", "RULE:HIGH"].iter().map(|s| s.to_string()).collect();
+        let covered: BTreeSet<String> = ["RULE:LOW", "RULE:HIGH"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let applied = resolve_applied(&ir, &covered);
         assert!(applied.contains("RULE:HIGH"));
         assert!(!applied.contains("RULE:LOW"));
@@ -222,7 +224,8 @@ mod tests {
     fn test_uncategorized_rules_never_shadowed() {
         let t = "// @rule RULE:A\n// @rule RULE:B\nhi";
         let ir = build_ir(t, "file:///t", 1);
-        let covered: BTreeSet<String> = ["RULE:A", "RULE:B"].iter().map(|s| s.to_string()).collect();
+        let covered: BTreeSet<String> =
+            ["RULE:A", "RULE:B"].iter().map(|s| s.to_string()).collect();
         let applied = resolve_applied(&ir, &covered);
         assert_eq!(applied.len(), 2);
     }

@@ -41,8 +41,20 @@ pub fn generate_contexts(template: &str) -> Vec<Value> {
     // condition variable, its truthy/falsy assignments become non-empty/empty arrays
     // (truthy and iterable vs falsy and iterable) instead of booleans.
     let is_coll = |p: &str| loop_colls.iter().any(|c| c == p);
-    let truthy_of = |c: &Cond| if is_coll(&c.path) { json!(["item"]) } else { c.truthy.clone() };
-    let falsy_of = |c: &Cond| if is_coll(&c.path) { json!([]) } else { c.falsy.clone() };
+    let truthy_of = |c: &Cond| {
+        if is_coll(&c.path) {
+            json!(["item"])
+        } else {
+            c.truthy.clone()
+        }
+    };
+    let falsy_of = |c: &Cond| {
+        if is_coll(&c.path) {
+            json!([])
+        } else {
+            c.falsy.clone()
+        }
+    };
 
     let mut base = Value::Object(Map::new());
     for p in &interp_paths {
@@ -65,7 +77,15 @@ pub fn generate_contexts(template: &str) -> Vec<Value> {
         let mut ctx = base.clone();
         for &(anc_idx, req_true) in &c.ancestors {
             let anc = &conds[anc_idx];
-            set_path(&mut ctx, &anc.path, if req_true { truthy_of(anc) } else { falsy_of(anc) });
+            set_path(
+                &mut ctx,
+                &anc.path,
+                if req_true {
+                    truthy_of(anc)
+                } else {
+                    falsy_of(anc)
+                },
+            );
         }
         set_path(&mut ctx, &c.path, truthy_of(c));
         contexts.push(ctx);
@@ -94,7 +114,10 @@ fn extract_conditions(template: &str) -> Vec<Cond> {
 
     for line in template.lines() {
         let t = line.trim();
-        let inner = t.strip_prefix("{%").and_then(|s| s.strip_suffix("%}")).map(str::trim);
+        let inner = t
+            .strip_prefix("{%")
+            .and_then(|s| s.strip_suffix("%}"))
+            .map(str::trim);
         let Some(inner) = inner else { continue };
 
         if let Some(cond) = inner.strip_prefix("if ") {
@@ -107,11 +130,22 @@ fn extract_conditions(template: &str) -> Vec<Cond> {
                     })
                     .collect();
                 let idx = conds.len();
-                conds.push(Cond { path, truthy, falsy, ancestors });
-                stack.push(Frame::If { cond_idx: idx, in_else: false });
+                conds.push(Cond {
+                    path,
+                    truthy,
+                    falsy,
+                    ancestors,
+                });
+                stack.push(Frame::If {
+                    cond_idx: idx,
+                    in_else: false,
+                });
             } else {
                 // Unparseable condition still needs a stack frame for correct nesting.
-                stack.push(Frame::If { cond_idx: usize::MAX, in_else: false });
+                stack.push(Frame::If {
+                    cond_idx: usize::MAX,
+                    in_else: false,
+                });
             }
         } else if inner == "else" {
             if let Some(Frame::If { in_else, .. }) = stack.last_mut() {
@@ -172,7 +206,9 @@ fn is_literal(s: &str) -> bool {
 }
 
 fn is_identifier_path(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
 }
 
 fn literal_value(lit: &str) -> Value {
@@ -299,15 +335,25 @@ mod tests {
 
     #[test]
     fn test_covers_both_sides_string_eq() {
-        let t = "{% if user.role == \"admin\" %}\nA\n{% else %}\nB\n{% endif %}\n{{ user.message }}";
+        let t =
+            "{% if user.role == \"admin\" %}\nA\n{% else %}\nB\n{% endif %}\n{{ user.message }}";
         let (saw_t, saw_f) = branch_outcomes(t);
-        assert!(saw_t && saw_f, "expected both outcomes, got t={saw_t} f={saw_f}");
+        assert!(
+            saw_t && saw_f,
+            "expected both outcomes, got t={saw_t} f={saw_f}"
+        );
     }
 
     #[test]
     fn test_covers_truthy_and_negation() {
-        assert_eq!(branch_outcomes("{% if flag %}\nX\n{% endif %}"), (true, true));
-        assert_eq!(branch_outcomes("{% if not flag %}\nX\n{% endif %}"), (true, true));
+        assert_eq!(
+            branch_outcomes("{% if flag %}\nX\n{% endif %}"),
+            (true, true)
+        );
+        assert_eq!(
+            branch_outcomes("{% if not flag %}\nX\n{% endif %}"),
+            (true, true)
+        );
     }
 
     #[test]

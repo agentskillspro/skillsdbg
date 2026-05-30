@@ -424,7 +424,10 @@ mod tests {
         let mut config = ollama_cloud_config();
         config.endpoint = Some("https://proxy.example.com/v1/chat/completions".to_string());
         let client = OllamaCloudClient::new(&config).unwrap();
-        assert_eq!(client.inner.endpoint, "https://proxy.example.com/v1/chat/completions");
+        assert_eq!(
+            client.inner.endpoint,
+            "https://proxy.example.com/v1/chat/completions"
+        );
     }
 
     #[test]
