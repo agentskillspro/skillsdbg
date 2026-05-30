@@ -84,6 +84,7 @@ impl AnalysisClient {
                 panic!("CustomHttp requires explicit endpoint")
             }
             ProviderKind::Local => "http://localhost:11434/v1/chat/completions".to_string(),
+            ProviderKind::OllamaCloud => "https://ollama.com/v1/chat/completions".to_string(),
         }
     }
 

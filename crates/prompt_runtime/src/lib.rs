@@ -16,6 +16,10 @@ use serde_json::Value;
 use thiserror::Error;
 
 pub mod cache;
+pub mod coverage;
+pub mod diff;
+pub mod lint;
+pub mod mutate;
 pub mod provider;
 pub mod skill_executor;
 pub mod telemetry;
@@ -23,6 +27,16 @@ pub mod telemetry;
 pub use cache::{
     global_cache, init_global_cache, Cache, CacheConfig, CacheStats, CachedIR, CachedResponse,
     ContentHash,
+};
+pub use coverage::{compute_coverage, BranchCoverage, CoverageReport};
+pub use diff::{
+    behavior_signature, diff_traces, llm_judge_killed, resolve_applied, BehaviorSignature, Oracle,
+    OutputOracle, TraceDiff, TraceOracle,
+};
+pub use lint::unreachable_rules;
+pub use mutate::{
+    generate_mutants, run_mutation_testing, run_mutation_testing_default, Mutant, MutantStatus,
+    MutationOperator, MutationReport, OperatorStats,
 };
 pub use provider::ProviderClient;
 pub use skill_executor::{
@@ -273,11 +287,22 @@ pub async fn execute_with_details(
         );
     }
 
-    // Template rendered step
+    // Template rendered step. Record the rules that were actually rendered (their
+    // source line fell inside a taken region) so the trace faithfully reflects which
+    // rules fired, rather than relying on a positional heuristic.
+    let rendered: std::collections::HashSet<u32> =
+        render_result.rendered_lines.iter().copied().collect();
+    let rendered_rule_ids: Vec<String> = ir
+        .rules()
+        .iter()
+        .filter(|n| rendered.contains(&n.range.start_line))
+        .map(|n| n.id.clone())
+        .collect();
     let render_step_idx = (trace.steps.len()) as u32;
     trace.add_step(
         TraceStep::new(render_step_idx, TraceStepKind::Execution)
             .with_explanation("Template rendered successfully")
+            .with_rules_used(rendered_rule_ids)
             .with_partial_answer(&render_result.output),
     );
 
@@ -294,18 +319,40 @@ pub async fn execute_with_details(
         });
     }
 
-    // Step 2: LLM execution
-    let client = provider::create_client(provider_config)?;
-
+    // Step 2: LLM execution, served from the content-addressed response cache when
+    // available (deterministic replay + cost reduction across runs).
+    let provider_name = provider_config.provider.to_string();
     let llm_step_idx = (trace.steps.len()) as u32;
-    trace.add_step(
-        TraceStep::new(llm_step_idx, TraceStepKind::Execution).with_explanation(format!(
-            "Sending to {} ({})",
-            provider_config.provider, provider_config.model
-        )),
-    );
-
-    let response = client.complete(&render_result.output).await?;
+    let response = if let Some(cached) = cache::global_cache().get_response(
+        &render_result.output,
+        &provider_name,
+        &provider_config.model,
+    ) {
+        trace.add_step(
+            TraceStep::new(llm_step_idx, TraceStepKind::Execution).with_explanation(format!(
+                "Cache hit for {} ({})",
+                provider_name, provider_config.model
+            )),
+        );
+        cached
+    } else {
+        trace.add_step(
+            TraceStep::new(llm_step_idx, TraceStepKind::Execution).with_explanation(format!(
+                "Sending to {} ({})",
+                provider_name, provider_config.model
+            )),
+        );
+        let client = provider::create_client(provider_config)?;
+        let r = client.complete(&render_result.output).await?;
+        cache::global_cache().put_response(
+            &render_result.output,
+            &provider_name,
+            &provider_config.model,
+            r.clone(),
+            None,
+        );
+        r
+    };
 
     // Step 3: Collect final trace
     let final_step_idx = (trace.steps.len()) as u32;

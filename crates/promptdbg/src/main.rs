@@ -32,8 +32,34 @@ struct Cli {
     #[arg(short, long)]
     verbose: bool,
 
+    /// Persist the IR + response cache to this directory for deterministic replay
+    /// and cost reduction across runs (memory-only if omitted).
+    #[arg(long, global = true)]
+    cache_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Commands,
+}
+
+/// How to build the prompt IR.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+enum IrEngine {
+    /// Deterministic: build IR from explicit `// @rule`/`@condition`/`@breakpoint`
+    /// annotations only. No LLM, no API key, byte-identical output across runs.
+    Annotation,
+    /// LLM-backed inference via the analysis provider (non-deterministic).
+    #[default]
+    Llm,
+}
+
+/// Kill-detection oracle for mutation testing (used in the oracle ablation).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+enum OracleKind {
+    /// Kill when any observable behavior differs (output, covered rules, branches).
+    #[default]
+    Trace,
+    /// Kill only when the rendered output text differs.
+    Output,
 }
 
 #[derive(Subcommand)]
@@ -74,6 +100,24 @@ enum Commands {
         /// Output format (json, pretty)
         #[arg(short, long, default_value = "pretty")]
         format: String,
+
+        /// IR engine: `llm` (inferred, default) or `annotation` (deterministic, no provider)
+        #[arg(long, value_enum, default_value_t = IrEngine::Llm)]
+        engine: IrEngine,
+
+        /// Skip linting (emit IR only) — avoids a second LLM call per invocation
+        #[arg(long)]
+        no_lint: bool,
+
+        /// Ablation: lint against an EMPTY IR (no structural context) to measure the
+        /// contribution of the IR to the linter's findings
+        #[arg(long)]
+        ablate_ir: bool,
+
+        /// Skip the deterministic static lint (e.g. unreachable-rule), leaving only
+        /// the LLM diagnostics — used to isolate the LLM linter in studies
+        #[arg(long)]
+        no_static_lint: bool,
     },
 
     /// Render a prompt template (no LLM call)
@@ -92,6 +136,83 @@ enum Commands {
 
     /// Show detected provider configuration
     Config,
+
+    /// Measure how a set of input contexts covers a prompt's structure
+    Coverage {
+        /// Path to the prompt file
+        file: PathBuf,
+
+        /// JSON file with an array of context objects (defaults to a single empty context)
+        #[arg(long)]
+        contexts: Option<PathBuf>,
+
+        /// IR engine: `annotation` (deterministic, default) or `llm` (inferred)
+        #[arg(long, value_enum, default_value_t = IrEngine::Annotation)]
+        engine: IrEngine,
+
+        /// Output format (json, pretty)
+        #[arg(short, long, default_value = "pretty")]
+        format: String,
+    },
+
+    /// Generate input contexts that exercise a prompt's branches (deterministic)
+    GenContexts {
+        /// Path to the prompt file
+        file: PathBuf,
+
+        /// Write the contexts JSON array here (prints to stdout if omitted)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+
+    /// Run mutation testing on a prompt (mutation score over input contexts)
+    Mutate {
+        /// Path to the prompt file
+        file: PathBuf,
+
+        /// JSON file with an array of context objects (defaults to a single empty context)
+        #[arg(long)]
+        contexts: Option<PathBuf>,
+
+        /// IR engine: `annotation` (deterministic, default) or `llm` (inferred)
+        #[arg(long, value_enum, default_value_t = IrEngine::Annotation)]
+        engine: IrEngine,
+
+        /// Only list the generated mutants; do not run the suite
+        #[arg(long)]
+        list: bool,
+
+        /// Kill-detection oracle: `trace` (default) or `output` (output-only ablation)
+        #[arg(long, value_enum, default_value_t = OracleKind::Trace)]
+        oracle: OracleKind,
+
+        /// Output format (json, pretty)
+        #[arg(short, long, default_value = "pretty")]
+        format: String,
+    },
+
+    /// Batch-measure coverage (and optionally mutation) over a corpus directory
+    Bench {
+        /// Directory of `.prompt.rtpl` files (searched recursively)
+        dir: PathBuf,
+
+        /// JSON file with an array of context objects, shared across all prompts
+        #[arg(long)]
+        contexts: Option<PathBuf>,
+
+        /// Directory of per-prompt contexts: for `foo.prompt.rtpl`, uses
+        /// `<dir>/foo.contexts.json` when present (falls back to --contexts)
+        #[arg(long)]
+        contexts_dir: Option<PathBuf>,
+
+        /// Also run mutation testing per prompt
+        #[arg(long)]
+        mutation: bool,
+
+        /// Output format (csv, json)
+        #[arg(short, long, default_value = "csv")]
+        format: String,
+    },
 
     /// Generate test cases for a prompt
     Test {
@@ -204,13 +325,25 @@ async fn main() -> Result<()> {
     } else {
         Level::INFO
     };
+    // Logs go to stderr so that stdout carries only command output (e.g. `--format json`),
+    // keeping machine-readable output clean and byte-reproducible across runs.
     let subscriber = FmtSubscriber::builder()
         .with_max_level(level)
         .with_target(false)
+        .with_writer(std::io::stderr)
         .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
-    match cli.command {
+    // Initialize a persistent cache when requested, so repeated experiment runs can
+    // replay IR and provider responses from disk.
+    if let Some(dir) = &cli.cache_dir {
+        prompt_runtime::init_global_cache(prompt_runtime::CacheConfig {
+            cache_dir: Some(dir.clone()),
+            ..Default::default()
+        });
+    }
+
+    let result = match cli.command {
         Commands::Run {
             file,
             context,
@@ -221,13 +354,51 @@ async fn main() -> Result<()> {
             context,
             template_only,
         } => debug_prompt(&file, context, template_only).await,
-        Commands::Analyze { file, format } => analyze_prompt(&file, &format).await,
+        Commands::Analyze {
+            file,
+            format,
+            engine,
+            no_lint,
+            ablate_ir,
+            no_static_lint,
+        } => analyze_prompt(&file, &format, engine, no_lint, ablate_ir, no_static_lint).await,
         Commands::Render {
             file,
             context,
             context_file,
         } => render_prompt(&file, context, context_file),
         Commands::Config => show_config(),
+        Commands::Coverage {
+            file,
+            contexts,
+            engine,
+            format,
+        } => coverage_cmd(&file, contexts.as_deref(), engine, &format).await,
+        Commands::GenContexts { file, out } => gen_contexts_cmd(&file, out.as_deref()),
+        Commands::Mutate {
+            file,
+            contexts,
+            engine,
+            list,
+            oracle,
+            format,
+        } => mutate_cmd(&file, contexts.as_deref(), engine, list, oracle, &format).await,
+        Commands::Bench {
+            dir,
+            contexts,
+            contexts_dir,
+            mutation,
+            format,
+        } => {
+            bench_cmd(
+                &dir,
+                contexts.as_deref(),
+                contexts_dir.as_deref(),
+                mutation,
+                &format,
+            )
+            .await
+        }
         Commands::Test { file, node, format } => {
             generate_tests(&file, node.as_deref(), &format).await
         }
@@ -253,7 +424,13 @@ async fn main() -> Result<()> {
             template_only,
             format,
         } => debug_skill(&path, &args, template_only, &format).await,
+    };
+
+    // Flush the cache to disk when persistence was requested.
+    if cli.cache_dir.is_some() {
+        let _ = prompt_runtime::global_cache().persist();
     }
+    result
 }
 
 async fn run_prompt(
@@ -279,9 +456,7 @@ async fn run_prompt(
     // Generate IR
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
-    let ir = analysis_client
-        .generate_ir(&content, &file.display().to_string(), 1)
-        .await?;
+    let ir = generate_ir_cached(&analysis_client, &content, &file.display().to_string()).await?;
 
     info!("Generated IR with {} nodes", ir.nodes.len());
 
@@ -373,9 +548,7 @@ async fn debug_prompt(file: &PathBuf, context: Option<String>, template_only: bo
 
     let analysis_config = AnalysisConfig::from(&provider_config);
     let analysis_client = AnalysisClient::new(analysis_config)?;
-    let ir = analysis_client
-        .generate_ir(&content, &file.display().to_string(), 1)
-        .await?;
+    let ir = generate_ir_cached(&analysis_client, &content, &file.display().to_string()).await?;
 
     let debug_config = DebugConfig {
         context: ctx,
@@ -403,23 +576,60 @@ async fn debug_prompt(file: &PathBuf, context: Option<String>, template_only: bo
     Ok(())
 }
 
-async fn analyze_prompt(file: &PathBuf, format: &str) -> Result<()> {
+async fn analyze_prompt(
+    file: &PathBuf,
+    format: &str,
+    engine: IrEngine,
+    no_lint: bool,
+    ablate_ir: bool,
+    no_static_lint: bool,
+) -> Result<()> {
     let content = std::fs::read_to_string(file)
         .with_context(|| format!("Failed to read file: {}", file.display()))?;
+    let uri = file.display().to_string();
 
-    let provider_config =
-        auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+    // Build the IR and keep an analysis client (if a provider is available) for linting.
+    let (ir, client) = match engine {
+        IrEngine::Annotation => {
+            info!("Building deterministic IR from annotations...");
+            let ir = prompt_template::build_ir(&content, &uri, 1);
+            let client = auto_detect_provider()
+                .map(|pc| AnalysisClient::new(AnalysisConfig::from(&pc)))
+                .transpose()?;
+            (ir, client)
+        }
+        IrEngine::Llm => {
+            let provider_config =
+                auto_detect_provider().ok_or_else(|| anyhow::anyhow!("No provider configured"))?;
+            let analysis_client = AnalysisClient::new(AnalysisConfig::from(&provider_config))?;
+            info!("Generating IR...");
+            let ir = generate_ir_cached(&analysis_client, &content, &uri).await?;
+            (ir, Some(analysis_client))
+        }
+    };
 
-    let analysis_config = AnalysisConfig::from(&provider_config);
-    let analysis_client = AnalysisClient::new(analysis_config)?;
-
-    info!("Generating IR...");
-    let ir = analysis_client
-        .generate_ir(&content, &file.display().to_string(), 1)
-        .await?;
-
-    info!("Running linter...");
-    let diagnostics = analysis_client.lint(&content, &ir).await?;
+    // Deterministic static diagnostics (e.g. unreachable rules), provider-free.
+    let mut diagnostics = if no_static_lint {
+        Vec::new()
+    } else {
+        prompt_runtime::unreachable_rules(&ir, &content)
+    };
+    if !no_lint {
+        if let Some(client) = &client {
+            // For the IR-context ablation, lint against an empty IR so the only
+            // difference from the normal run is the presence of structural context.
+            let lint_ir = if ablate_ir {
+                info!("Running LLM linter WITHOUT IR context (ablation)...");
+                prompt_ir::PromptIR::new(uri.clone(), 1)
+            } else {
+                info!("Running LLM linter...");
+                ir.clone()
+            };
+            diagnostics.extend(client.lint(&content, &lint_ir).await.unwrap_or_default());
+        } else {
+            info!("No provider configured; static diagnostics only.");
+        }
+    }
 
     match format {
         "json" => {
@@ -475,6 +685,7 @@ fn show_config() -> Result<()> {
     let env_vars = [
         ("OPENAI_API_KEY", "OpenAI", "gpt-4"),
         ("ANTHROPIC_API_KEY", "Anthropic", "claude-sonnet-4-20250514"),
+        ("OLLAMA_API_KEY", "OllamaCloud", "gpt-oss:120b"),
     ];
 
     for (env_var, provider, model) in env_vars {
@@ -495,6 +706,368 @@ fn show_config() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct BenchRow {
+    file: String,
+    total_rules: usize,
+    rule_coverage_structural: f64,
+    rule_coverage_trace: f64,
+    condition_coverage: f64,
+    branch_coverage: f64,
+    total_rule_pairs: usize,
+    rule_pair_coverage: f64,
+    mutation_score: Option<f64>,
+    total_mutants: Option<usize>,
+    killed_mutants: Option<usize>,
+}
+
+/// Recursively collect `.prompt.rtpl` files under `dir`.
+fn collect_prompts(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir)
+        .with_context(|| format!("Failed to read directory: {}", dir.display()))?
+    {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_prompts(&path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rtpl") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// The base name of a prompt file, with `.prompt.rtpl`/`.rtpl` stripped.
+fn prompt_stem(file: &Path) -> String {
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    name.strip_suffix(".prompt.rtpl")
+        .or_else(|| name.strip_suffix(".rtpl"))
+        .unwrap_or(name)
+        .to_string()
+}
+
+async fn bench_cmd(
+    dir: &Path,
+    contexts_path: Option<&Path>,
+    contexts_dir: Option<&Path>,
+    mutation: bool,
+    format: &str,
+) -> Result<()> {
+    let mut files = Vec::new();
+    collect_prompts(dir, &mut files)?;
+    files.sort();
+    let shared_contexts = load_contexts(contexts_path)?;
+
+    let mut rows = Vec::with_capacity(files.len());
+    let mut skipped = 0usize;
+    for file in &files {
+        let uri = file.display().to_string();
+        let content = match std::fs::read_to_string(file) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skip {uri}: {e}");
+                skipped += 1;
+                continue;
+            }
+        };
+        // Prefer per-prompt contexts when a contexts dir is given.
+        let per_prompt = contexts_dir
+            .map(|d| d.join(format!("{}.contexts.json", prompt_stem(file))))
+            .filter(|p| p.exists());
+        let contexts = match &per_prompt {
+            Some(p) => load_contexts(Some(p.as_path()))?,
+            None => shared_contexts.clone(),
+        };
+        let ir = prompt_template::build_ir(&content, &uri, 1);
+        // A single prompt that fails to render (e.g. a loop over a variable the shared
+        // contexts don't define) must not abort the whole corpus run.
+        let cov = match prompt_runtime::compute_coverage(&ir, &content, &contexts).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skip {uri}: {e}");
+                skipped += 1;
+                continue;
+            }
+        };
+        let (mutation_score, total_mutants, killed_mutants) = if mutation {
+            match prompt_runtime::run_mutation_testing_default(&ir, &content, &contexts) {
+                Ok(m) => (
+                    Some(m.mutation_score),
+                    Some(m.total_mutants),
+                    Some(m.killed),
+                ),
+                Err(_) => (None, None, None),
+            }
+        } else {
+            (None, None, None)
+        };
+        rows.push(BenchRow {
+            file: uri,
+            total_rules: cov.total_rules,
+            rule_coverage_structural: cov.rule_coverage_structural,
+            rule_coverage_trace: cov.rule_coverage_trace,
+            condition_coverage: cov.condition_coverage,
+            branch_coverage: cov.branch_coverage,
+            total_rule_pairs: cov.total_rule_pairs,
+            rule_pair_coverage: cov.rule_pair_coverage,
+            mutation_score,
+            total_mutants,
+            killed_mutants,
+        });
+    }
+    if skipped > 0 {
+        eprintln!(
+            "bench: {} prompt(s) measured, {} skipped",
+            rows.len(),
+            skipped
+        );
+    }
+
+    match format {
+        "json" => println!("{}", serde_json::to_string_pretty(&rows)?),
+        _ => {
+            println!("file,total_rules,rule_cov_structural,rule_cov_trace,condition_cov,branch_cov,total_rule_pairs,rule_pair_cov,mutation_score,total_mutants,killed_mutants");
+            let opt_f = |v: Option<f64>| v.map(|x| format!("{x:.4}")).unwrap_or_default();
+            let opt_u = |v: Option<usize>| v.map(|x| x.to_string()).unwrap_or_default();
+            for r in &rows {
+                println!(
+                    "{},{},{:.4},{:.4},{:.4},{:.4},{},{:.4},{},{},{}",
+                    r.file,
+                    r.total_rules,
+                    r.rule_coverage_structural,
+                    r.rule_coverage_trace,
+                    r.condition_coverage,
+                    r.branch_coverage,
+                    r.total_rule_pairs,
+                    r.rule_pair_coverage,
+                    opt_f(r.mutation_score),
+                    opt_u(r.total_mutants),
+                    opt_u(r.killed_mutants),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Generate IR via the analysis provider, served from the content-addressed IR
+/// cache when available. With `--cache-dir` this gives cross-invocation replay.
+async fn generate_ir_cached(
+    client: &AnalysisClient,
+    content: &str,
+    uri: &str,
+) -> Result<prompt_ir::PromptIR> {
+    if let Some(ir) = prompt_runtime::global_cache().get_ir(content) {
+        return Ok(ir);
+    }
+    let ir = client.generate_ir(content, uri, 1).await?;
+    prompt_runtime::global_cache().put_ir(content, ir.clone());
+    Ok(ir)
+}
+
+fn gen_contexts_cmd(file: &Path, out: Option<&Path>) -> Result<()> {
+    let content = std::fs::read_to_string(file)
+        .with_context(|| format!("Failed to read file: {}", file.display()))?;
+    let contexts = prompt_template::generate_contexts(&content);
+    let json = serde_json::to_string_pretty(&contexts)?;
+    match out {
+        Some(path) => {
+            std::fs::write(path, &json)
+                .with_context(|| format!("Failed to write {}", path.display()))?;
+            info!("Wrote {} contexts to {}", contexts.len(), path.display());
+        }
+        None => println!("{json}"),
+    }
+    Ok(())
+}
+
+async fn coverage_cmd(
+    file: &Path,
+    contexts_path: Option<&Path>,
+    engine: IrEngine,
+    format: &str,
+) -> Result<()> {
+    let content = std::fs::read_to_string(file)
+        .with_context(|| format!("Failed to read file: {}", file.display()))?;
+    let uri = file.display().to_string();
+
+    let ir = match engine {
+        IrEngine::Annotation => prompt_template::build_ir(&content, &uri, 1),
+        IrEngine::Llm => {
+            let provider_config = auto_detect_provider().ok_or_else(|| {
+                anyhow::anyhow!("No provider configured (required for --engine llm)")
+            })?;
+            let analysis_client = AnalysisClient::new(AnalysisConfig::from(&provider_config))?;
+            generate_ir_cached(&analysis_client, &content, &uri).await?
+        }
+    };
+
+    let contexts = load_contexts(contexts_path)?;
+    let report = prompt_runtime::compute_coverage(&ir, &content, &contexts).await?;
+
+    match format {
+        "json" => println!("{}", serde_json::to_string_pretty(&report)?),
+        _ => print_coverage_pretty(&report),
+    }
+    Ok(())
+}
+
+/// Load input contexts from a JSON file. Accepts an array of objects or a single
+/// object. Returns an empty vec when no path is given (coverage then uses `{}`).
+fn load_contexts(path: Option<&Path>) -> Result<Vec<Value>> {
+    let Some(path) = path else {
+        return Ok(Vec::new());
+    };
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("Failed to read contexts file: {}", path.display()))?;
+    let value: Value = serde_json::from_str(&raw)
+        .with_context(|| format!("Failed to parse contexts JSON: {}", path.display()))?;
+    match value {
+        Value::Array(arr) => Ok(arr),
+        other => Ok(vec![other]),
+    }
+}
+
+fn print_coverage_pretty(r: &prompt_runtime::CoverageReport) {
+    let pct = |x: f64| x * 100.0;
+    println!(
+        "=== Coverage: {} ({} input{}) ===\n",
+        r.uri,
+        r.num_inputs,
+        if r.num_inputs == 1 { "" } else { "s" }
+    );
+    println!(
+        "Rule coverage (structural): {}/{} ({:.0}%)",
+        r.covered_rules_structural,
+        r.total_rules,
+        pct(r.rule_coverage_structural)
+    );
+    println!(
+        "Rule coverage (trace):      {}/{} ({:.0}%)",
+        r.covered_rules_trace,
+        r.total_rules,
+        pct(r.rule_coverage_trace)
+    );
+    if !r.uncovered_rules_structural.is_empty() {
+        println!(
+            "  Uncovered rules: {}",
+            r.uncovered_rules_structural.join(", ")
+        );
+    }
+    println!(
+        "Condition coverage:         {}/{} ({:.0}%)",
+        r.covered_conditions,
+        r.total_conditions,
+        pct(r.condition_coverage)
+    );
+    println!(
+        "Branch outcome coverage:    {}/{} ({:.0}%)",
+        r.covered_branch_outcomes,
+        r.total_branch_outcomes,
+        pct(r.branch_coverage)
+    );
+    for b in &r.branches {
+        let mark = |seen: bool| if seen { "✓" } else { "✗" };
+        println!(
+            "  L{} if {} → true {} | false {}",
+            b.condition_line + 1,
+            b.condition,
+            mark(b.true_seen),
+            mark(b.false_seen)
+        );
+    }
+    println!(
+        "Rule-pair coverage:         {}/{} ({:.0}%)",
+        r.covered_rule_pairs,
+        r.total_rule_pairs,
+        pct(r.rule_pair_coverage)
+    );
+}
+
+async fn mutate_cmd(
+    file: &Path,
+    contexts_path: Option<&Path>,
+    engine: IrEngine,
+    list: bool,
+    oracle: OracleKind,
+    format: &str,
+) -> Result<()> {
+    let content = std::fs::read_to_string(file)
+        .with_context(|| format!("Failed to read file: {}", file.display()))?;
+    let uri = file.display().to_string();
+
+    if list {
+        let mutants = prompt_runtime::generate_mutants(&content);
+        match format {
+            "json" => println!("{}", serde_json::to_string_pretty(&mutants)?),
+            _ => {
+                println!("=== {} mutants ===", mutants.len());
+                for m in &mutants {
+                    println!("  {:<22} {}", m.id, m.description);
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    let ir = match engine {
+        IrEngine::Annotation => prompt_template::build_ir(&content, &uri, 1),
+        IrEngine::Llm => {
+            let provider_config = auto_detect_provider().ok_or_else(|| {
+                anyhow::anyhow!("No provider configured (required for --engine llm)")
+            })?;
+            let analysis_client = AnalysisClient::new(AnalysisConfig::from(&provider_config))?;
+            generate_ir_cached(&analysis_client, &content, &uri).await?
+        }
+    };
+
+    let contexts = load_contexts(contexts_path)?;
+    let report = match oracle {
+        OracleKind::Trace => prompt_runtime::run_mutation_testing(
+            &ir,
+            &content,
+            &contexts,
+            &prompt_runtime::TraceOracle,
+        )?,
+        OracleKind::Output => prompt_runtime::run_mutation_testing(
+            &ir,
+            &content,
+            &contexts,
+            &prompt_runtime::OutputOracle,
+        )?,
+    };
+
+    match format {
+        "json" => println!("{}", serde_json::to_string_pretty(&report)?),
+        _ => print_mutation_pretty(&report),
+    }
+    Ok(())
+}
+
+fn print_mutation_pretty(r: &prompt_runtime::MutationReport) {
+    println!(
+        "=== Mutation testing: {} ({} input{}) ===\n",
+        r.uri,
+        r.num_inputs,
+        if r.num_inputs == 1 { "" } else { "s" }
+    );
+    println!(
+        "Mutation score: {}/{} killed ({:.0}%)",
+        r.killed,
+        r.total_mutants,
+        r.mutation_score * 100.0
+    );
+    println!("\nBy operator:");
+    for (op, stats) in &r.by_operator {
+        println!("  {:<16} {}/{}", op, stats.killed, stats.total);
+    }
+    if !r.survivors.is_empty() {
+        println!("\nSurvived ({}):", r.survivors.len());
+        for s in &r.survivors {
+            println!("  {:<22} {}", s.id, s.description);
+        }
+    }
 }
 
 fn load_context(json_str: Option<String>, file: Option<PathBuf>) -> Result<Value> {
@@ -528,9 +1101,7 @@ async fn generate_tests(file: &PathBuf, target_node: Option<&str>, format: &str)
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client
-        .generate_ir(&content, &file.display().to_string(), 1)
-        .await?;
+    let ir = generate_ir_cached(&analysis_client, &content, &file.display().to_string()).await?;
 
     // Get target nodes - if specific node requested, use that; otherwise find all rules
     let target_nodes: Vec<&str> = if let Some(node_id) = target_node {
@@ -608,9 +1179,7 @@ async fn suggest_breakpoints(file: &PathBuf, format: &str) -> Result<()> {
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client
-        .generate_ir(&content, &file.display().to_string(), 1)
-        .await?;
+    let ir = generate_ir_cached(&analysis_client, &content, &file.display().to_string()).await?;
 
     info!("Suggesting breakpoints...");
     let suggestions = analysis_client.suggest_breakpoints(&content, &ir).await?;
@@ -683,9 +1252,7 @@ async fn suggest_fixes(file: &PathBuf, apply: bool, format: &str) -> Result<()> 
     let analysis_client = AnalysisClient::new(analysis_config)?;
 
     info!("Generating IR...");
-    let ir = analysis_client
-        .generate_ir(&content, &file.display().to_string(), 1)
-        .await?;
+    let ir = generate_ir_cached(&analysis_client, &content, &file.display().to_string()).await?;
 
     info!("Running linter...");
     let diagnostics = analysis_client.lint(&content, &ir).await?;

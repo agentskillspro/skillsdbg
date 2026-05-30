@@ -31,6 +31,7 @@ pub fn create_client(config: &ProviderConfig) -> RuntimeResult<Box<dyn ProviderC
         ProviderKind::Anthropic => Ok(Box::new(AnthropicClient::new(config)?)),
         ProviderKind::CustomHttp => Ok(Box::new(CustomHttpClient::new(config)?)),
         ProviderKind::Local => Ok(Box::new(LocalClient::new(config)?)),
+        ProviderKind::OllamaCloud => Ok(Box::new(OllamaCloudClient::new(config)?)),
     }
 }
 
@@ -251,6 +252,43 @@ impl ProviderClient for LocalClient {
     }
 }
 
+/// Ollama Cloud provider client.
+///
+/// Ollama Cloud exposes hosted open models through an OpenAI-compatible API at
+/// `https://ollama.com/v1`, authenticated with a bearer token. It is therefore a
+/// thin wrapper over [`CustomHttpClient`] that fills in the cloud endpoint and the
+/// `OLLAMA_API_KEY` environment variable when they are not set explicitly.
+pub struct OllamaCloudClient {
+    inner: CustomHttpClient,
+}
+
+/// Default OpenAI-compatible chat-completions endpoint for Ollama Cloud.
+pub const OLLAMA_CLOUD_ENDPOINT: &str = "https://ollama.com/v1/chat/completions";
+/// Default environment variable holding the Ollama Cloud API key.
+pub const OLLAMA_CLOUD_API_KEY_ENV: &str = "OLLAMA_API_KEY";
+
+impl OllamaCloudClient {
+    pub fn new(config: &ProviderConfig) -> RuntimeResult<Self> {
+        let mut cloud_config = config.clone();
+        if cloud_config.endpoint.is_none() {
+            cloud_config.endpoint = Some(OLLAMA_CLOUD_ENDPOINT.to_string());
+        }
+        if cloud_config.api_key.is_none() && cloud_config.api_key_env.is_none() {
+            cloud_config.api_key_env = Some(OLLAMA_CLOUD_API_KEY_ENV.to_string());
+        }
+        Ok(Self {
+            inner: CustomHttpClient::new(&cloud_config)?,
+        })
+    }
+}
+
+#[async_trait]
+impl ProviderClient for OllamaCloudClient {
+    async fn complete(&self, prompt: &str) -> RuntimeResult<String> {
+        self.inner.complete(prompt).await
+    }
+}
+
 fn resolve_api_key(config: &ProviderConfig) -> RuntimeResult<String> {
     if let Some(key) = &config.api_key {
         return Ok(key.clone());
@@ -359,6 +397,43 @@ mod tests {
     fn test_local_client_default_endpoint() {
         let config = local_config();
         let client = LocalClient::new(&config);
+        assert!(client.is_ok());
+    }
+
+    fn ollama_cloud_config() -> ProviderConfig {
+        ProviderConfig {
+            provider: ProviderKind::OllamaCloud,
+            model: "gpt-oss:120b".to_string(),
+            endpoint: None,
+            api_key: Some("test-key".to_string()),
+            api_key_env: None,
+            timeout_ms: 120000,
+        }
+    }
+
+    #[test]
+    fn test_ollama_cloud_client_creation() {
+        let config = ollama_cloud_config();
+        let client = OllamaCloudClient::new(&config);
+        assert!(client.is_ok());
+        assert_eq!(client.unwrap().inner.endpoint, OLLAMA_CLOUD_ENDPOINT);
+    }
+
+    #[test]
+    fn test_ollama_cloud_respects_explicit_endpoint() {
+        let mut config = ollama_cloud_config();
+        config.endpoint = Some("https://proxy.example.com/v1/chat/completions".to_string());
+        let client = OllamaCloudClient::new(&config).unwrap();
+        assert_eq!(
+            client.inner.endpoint,
+            "https://proxy.example.com/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn test_create_client_ollama_cloud() {
+        let config = ollama_cloud_config();
+        let client = create_client(&config);
         assert!(client.is_ok());
     }
 
