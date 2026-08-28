@@ -192,8 +192,276 @@ fn value_type(value: &Value) -> String {
     .to_string()
 }
 
+// ---------------------------------------------------------------------------
+// Control-tag recognition
+//
+// This is the *single* definition of what counts as a control tag. The renderer
+// (`render_internal`, `process_if_block`, `process_for_block`) and the static
+// guard-chain analysis ([`guard_chains`]) both go through these functions, so
+// the two cannot disagree about where a branch begins or ends. Before this was
+// shared, the renderer recognised `{% else %}` anywhere on a line while the
+// analyser recognised it only when it was alone on the line, which made the
+// analyser report a rule as unreachable in a template where the renderer in fact
+// rendered it (a false positive, and a hole in the analyser's soundness claim).
+//
+// Two distinct rules are involved, and keeping them distinct is deliberate
+// because it is what the renderer has always done:
+//
+//   * [`is_control_line`] is the *dispatch* rule. A line is handed to control
+//     handling only when its trimmed form starts with `{%`, so a tag embedded in
+//     prose (`* {% if x %}`) is ordinary text and opens nothing.
+//   * `opens_if` / `is_else` / `closes_if` / `opens_for` / `closes_for` are the
+//     *scanning* rules used to find the end of an already-open block. They match
+//     a tag anywhere on the line, so an embedded tag does act as a boundary once
+//     a block is open.
+//
+// Embedded control tags are therefore legal, and the analyser is made to see
+// exactly what the renderer sees rather than the renderer being tightened to the
+// analyser's stricter reading. [`embedded_control_tags`] exposes that stricter
+// reading (a control tag must be alone on its line) for callers that would
+// rather reject ambiguous templates up front.
+
+/// True when the renderer dispatches this line to control-flow handling: its
+/// trimmed form starts with `{%`.
+pub fn is_control_line(line: &str) -> bool {
+    line.trim().starts_with("{%")
+}
+
+/// The inside of a `{% ... %}` tag occupying a whole line, exactly as
+/// `process_control_block` parses it. Deliberately tolerant: it does not reject a
+/// second tag later on the same line, because the renderer does not either.
+fn control_inner(line: &str) -> Option<&str> {
+    line.trim()
+        .strip_prefix("{%")
+        .and_then(|s| s.strip_suffix("%}"))
+        .map(str::trim)
+}
+
+fn opens_if(line: &str) -> bool {
+    line.contains("{% if ")
+}
+
+fn is_else(line: &str) -> bool {
+    line.contains("{% else %}")
+}
+
+fn closes_if(line: &str) -> bool {
+    line.contains("{% endif %}")
+}
+
+fn opens_for(line: &str) -> bool {
+    line.contains("{% for ")
+}
+
+fn closes_for(line: &str) -> bool {
+    line.contains("{% endfor %}")
+}
+
+/// Source lines (0-based) carrying a control tag that is *not* alone on its line.
+///
+/// Such a tag is read one way when it would open a block (ordinary text) and
+/// another way when it would close or split one (a real boundary), so a template
+/// free of them has an unambiguous block structure. This is the precondition
+/// check for callers that want to enforce the stricter language and reject
+/// ambiguous templates; [`render`] itself accepts them, so existing templates
+/// keep rendering exactly as they did.
+pub fn embedded_control_tags(template: &str) -> Vec<u32> {
+    template
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.contains("{%")
+                && control_inner(line)
+                    .map_or(true, |inner| inner.contains("{%") || inner.contains("%}"))
+        })
+        .map(|(i, _)| i as u32)
+        .collect()
+}
+
+/// Source lines (0-based) carrying a second or later `{% else %}` within one
+/// `{% if %}` block.
+///
+/// The renderer treats every depth-1 `else` as a separator but anchors the
+/// else-branch on the last, so with two separators it emits the text after the
+/// first while attributing provenance from the last. Rendering and coverage then
+/// disagree: a rule body can appear in the output while its rule is reported
+/// uncovered. Any analysis that reasons from guard chains to what renders,
+/// including the unreachable-rule soundness argument, loses its footing there.
+/// [`render`] rejects such templates so the precondition is enforced rather
+/// than assumed.
+pub fn duplicate_else_lines(template: &str) -> Vec<u32> {
+    let lines: Vec<&str> = template.lines().collect();
+    let mut dupes = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !opens_if(line) {
+            continue;
+        }
+        let bounds = scan_if_block(&lines, i, lines.len());
+        dupes.extend(bounds.else_lines.iter().skip(1).map(|&l| l as u32));
+    }
+    dupes.sort_unstable();
+    dupes.dedup();
+    dupes
+}
+
+/// Boundaries of the `{% if %}` block opened at `start`.
+struct IfBounds {
+    /// Lines carrying a depth-1 `{% else %}`, in source order. A malformed
+    /// template can have more than one; the renderer treats every one of them as
+    /// a separator and anchors the else-branch on the last.
+    else_lines: Vec<usize>,
+    /// Index of the closing `{% endif %}`, or `limit` when the block is unclosed.
+    end: usize,
+}
+
+/// Find the extent of the `{% if %}` block opened at `start`, searching no
+/// further than `limit`.
+fn scan_if_block(lines: &[&str], start: usize, limit: usize) -> IfBounds {
+    let mut i = start + 1;
+    let mut depth = 1usize;
+    let mut else_lines = Vec::new();
+
+    while i < limit {
+        let line = lines[i];
+        if closes_if(line) {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else if opens_if(line) {
+            depth += 1;
+        } else if is_else(line) && depth == 1 {
+            else_lines.push(i);
+        }
+        i += 1;
+    }
+
+    IfBounds { else_lines, end: i }
+}
+
+/// Index of the `{% endfor %}` closing the block opened at `start`, or `limit`
+/// when the block is unclosed.
+fn scan_for_block(lines: &[&str], start: usize, limit: usize) -> usize {
+    let mut i = start + 1;
+    let mut depth = 1usize;
+
+    while i < limit {
+        let line = lines[i];
+        if closes_for(line) {
+            depth -= 1;
+            if depth == 0 {
+                break;
+            }
+        } else if opens_for(line) {
+            depth += 1;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// A single enclosing guard on a source line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Guard {
+    /// Inside the true-branch of the `{% if %}` opened on this 0-based line.
+    IfTrue(u32),
+    /// Inside the else-branch of the `{% if %}` opened on this 0-based line.
+    IfElse(u32),
+    /// Inside the body of the `{% for %}` opened on this 0-based line.
+    For(u32),
+}
+
+/// The enclosing guard chain (`{% if %}` / `{% else %}` / `{% for %}` context) of
+/// every source line, computed with exactly the block boundaries the renderer
+/// uses.
+///
+/// Two lines with equal chains render under identical conditions: whenever one is
+/// emitted the other is too. That is the property static analysis over rules
+/// depends on, and the reason this lives beside the renderer instead of being
+/// re-derived by each consumer.
+pub fn guard_chains(template: &str) -> Vec<Vec<Guard>> {
+    let lines: Vec<&str> = template.lines().collect();
+    let mut chains = vec![Vec::new(); lines.len()];
+    let mut stack: Vec<Guard> = Vec::new();
+    walk_guards(&lines, 0, lines.len(), &mut stack, &mut chains);
+    chains
+}
+
+/// Walk `lines[from..to]` the way the renderer does — dispatch on
+/// [`is_control_line`], delimit blocks with [`scan_if_block`] / [`scan_for_block`]
+/// — recording the guard stack in force on each line.
+fn walk_guards(
+    lines: &[&str],
+    from: usize,
+    to: usize,
+    stack: &mut Vec<Guard>,
+    chains: &mut [Vec<Guard>],
+) {
+    let mut i = from;
+    while i < to {
+        chains[i] = stack.clone();
+
+        let Some(inner) = (if is_control_line(lines[i]) {
+            control_inner(lines[i])
+        } else {
+            None
+        }) else {
+            // Ordinary text, or a line the renderer would skip as an unknown
+            // control block. Either way it opens nothing.
+            i += 1;
+            continue;
+        };
+
+        if inner.strip_prefix("if ").is_some() {
+            let bounds = scan_if_block(lines, i, to);
+            let if_end = bounds.else_lines.first().copied().unwrap_or(bounds.end);
+            stack.push(Guard::IfTrue(i as u32));
+            walk_guards(lines, i + 1, if_end.min(to), stack, chains);
+            stack.pop();
+
+            if let Some(first_else) = bounds.else_lines.first().copied() {
+                chains[first_else] = stack.clone();
+                stack.push(Guard::IfElse(i as u32));
+                walk_guards(lines, first_else + 1, bounds.end.min(to), stack, chains);
+                stack.pop();
+            }
+            if bounds.end < to {
+                chains[bounds.end] = stack.clone();
+            }
+            i = bounds.end + 1;
+            continue;
+        }
+
+        if inner.strip_prefix("for ").is_some() {
+            let end = scan_for_block(lines, i, to);
+            stack.push(Guard::For(i as u32));
+            walk_guards(lines, i + 1, end.min(to), stack, chains);
+            stack.pop();
+            if end < to {
+                chains[end] = stack.clone();
+            }
+            i = end + 1;
+            continue;
+        }
+
+        // A control tag the renderer does not act on (`{% elif %}`, a stray
+        // `{% endif %}`): it is skipped, and it changes no guard.
+        i += 1;
+    }
+}
+
 /// Render a template with the given context.
 pub fn render(template: &str, context: &Value) -> Result<RenderResult, TemplateError> {
+    // Enforce the block-structure precondition the guard-chain analyses rely on.
+    if let Some(&line) = duplicate_else_lines(template).first() {
+        return Err(TemplateError::ParseError {
+            line: line + 1,
+            message: "a second `{% else %}` in one `{% if %}` block makes rendering \
+                      and source provenance disagree; split it into separate blocks"
+                .to_string(),
+        });
+    }
+
     let mut ctx = RenderContext::new(context);
     let output = render_internal(template, &mut ctx)?;
 
@@ -234,7 +502,7 @@ fn render_internal(template: &str, ctx: &mut RenderContext) -> Result<String, Te
         }
 
         // Handle control flow
-        if trimmed.starts_with("{%") {
+        if is_control_line(line) {
             let (new_i, block_output) = process_control_block(&lines, i, ctx)?;
             output.push_str(&block_output);
             i = new_i;
@@ -542,41 +810,31 @@ fn process_if_block(
     condition: &str,
     ctx: &mut RenderContext,
 ) -> Result<(usize, String), TemplateError> {
-    let mut i = start + 1;
-    let mut depth = 1;
-    let mut in_else = false;
-    let mut else_line: Option<usize> = None;
+    // Block boundaries come from the shared scanner, so the renderer and
+    // `guard_chains` agree by construction about where this block ends and where
+    // its else-branch starts.
+    let bounds = scan_if_block(lines, start, lines.len());
+    let first_else = bounds.else_lines.first().copied();
+    let else_line = bounds.else_lines.last().copied();
+    let i = bounds.end;
+
     let mut if_content = String::new();
     let mut else_content = String::new();
-
-    while i < lines.len() && depth > 0 {
-        let line = lines[i].trim();
-
-        if line.contains("{% endif %}") {
-            depth -= 1;
-            if depth == 0 {
-                break;
-            }
-        } else if line.contains("{% if ") {
-            depth += 1;
-        } else if line.contains("{% else %}") && depth == 1 {
-            in_else = true;
-            else_line = Some(i);
-            i += 1;
+    for (idx, line) in lines
+        .iter()
+        .enumerate()
+        .take(i.min(lines.len()))
+        .skip(start + 1)
+    {
+        if bounds.else_lines.contains(&idx) {
             continue;
         }
-
-        if depth > 0 {
-            if in_else {
-                else_content.push_str(lines[i]);
-                else_content.push('\n');
-            } else {
-                if_content.push_str(lines[i]);
-                if_content.push('\n');
-            }
-        }
-
-        i += 1;
+        let target = match first_else {
+            Some(e) if idx > e => &mut else_content,
+            _ => &mut if_content,
+        };
+        target.push_str(line);
+        target.push('\n');
     }
 
     // Evaluate condition
@@ -642,29 +900,12 @@ fn process_for_block(
     let var_name = parts[0].trim();
     let collection_name = parts[1].trim();
 
-    // Find endfor
-    let mut i = start + 1;
-    let mut depth = 1;
+    // Find endfor with the shared scanner (see `scan_for_block`).
+    let i = scan_for_block(lines, start, lines.len());
     let mut loop_content = String::new();
-
-    while i < lines.len() && depth > 0 {
-        let line = lines[i].trim();
-
-        if line.contains("{% endfor %}") {
-            depth -= 1;
-            if depth == 0 {
-                break;
-            }
-        } else if line.contains("{% for ") {
-            depth += 1;
-        }
-
-        if depth > 0 {
-            loop_content.push_str(lines[i]);
-            loop_content.push('\n');
-        }
-
-        i += 1;
+    for line in &lines[(start + 1).min(lines.len())..i.min(lines.len())] {
+        loop_content.push_str(line);
+        loop_content.push('\n');
     }
 
     // Get collection value
@@ -883,6 +1124,98 @@ mod tests {
             .as_ref()
             .unwrap()
             .contains("=="));
+    }
+
+    /// `guard_chains` must agree with the renderer line for line: a line's chain
+    /// says exactly which branch decisions have to go its way for it to be emitted.
+    #[test]
+    fn test_guard_chains_agree_with_renderer() {
+        // The line under test, the guard chain claimed for it, and a context that
+        // satisfies every guard in that chain.
+        let cases: Vec<(&str, usize, Vec<Guard>, Value)> = vec![
+            (
+                "{% if a %}\nyes\n{% else %}\nno\n{% endif %}",
+                1,
+                vec![Guard::IfTrue(0)],
+                json!({ "a": true }),
+            ),
+            (
+                "{% if a %}\nyes\n{% else %}\nno\n{% endif %}",
+                3,
+                vec![Guard::IfElse(0)],
+                json!({ "a": false }),
+            ),
+            (
+                "{% if a %}\n{% if b %}\ndeep\n{% endif %}\n{% endif %}",
+                2,
+                vec![Guard::IfTrue(0), Guard::IfTrue(1)],
+                json!({ "a": true, "b": true }),
+            ),
+            (
+                "{% for x in xs %}\nitem\n{% endfor %}",
+                1,
+                vec![Guard::For(0)],
+                json!({ "xs": [1] }),
+            ),
+            (
+                "top\n{% if a %}\nguarded\n{% endif %}",
+                0,
+                vec![],
+                json!({ "a": false }),
+            ),
+        ];
+
+        for (template, line, expected, ctx) in cases {
+            let chains = guard_chains(template);
+            assert_eq!(chains[line], expected, "chain for {template:?} line {line}");
+            let text = template.lines().nth(line).unwrap();
+            assert!(
+                render(template, &ctx).unwrap().output.contains(text),
+                "{text:?} should render under {ctx}"
+            );
+        }
+    }
+
+    /// A `{% for %}` nested inside an `{% if %}` must not close the `{% if %}`:
+    /// the renderer's if-scanner ignores `{% endfor %}` entirely, and the guard
+    /// chains have to model that, not a single mixed tag stack.
+    #[test]
+    fn test_guard_chains_track_block_types_separately() {
+        let t = "{% if a %}\n{% for x in xs %}\nloop\n{% endfor %}\nafter\n{% else %}\nelse\n{% endif %}";
+        let chains = guard_chains(t);
+        assert_eq!(chains[2], vec![Guard::IfTrue(0), Guard::For(1)]);
+        // `after` is still inside the if — the `{% endfor %}` closed only the loop.
+        assert_eq!(chains[4], vec![Guard::IfTrue(0)]);
+        assert_eq!(chains[6], vec![Guard::IfElse(0)]);
+
+        let out = render(t, &json!({ "a": true, "xs": [1] })).unwrap().output;
+        assert!(out.contains("after") && !out.contains("else"), "{out:?}");
+    }
+
+    /// An `{% else %}` embedded in prose separates the branches for the renderer,
+    /// so `guard_chains` reports it as a separator too.
+    #[test]
+    fn test_guard_chains_see_embedded_else() {
+        let t = "{% if flag %}\nD body\nliteral {% else %} marker\nR body\n{% endif %}";
+        let chains = guard_chains(t);
+        assert_eq!(chains[1], vec![Guard::IfTrue(0)]);
+        assert_eq!(chains[3], vec![Guard::IfElse(0)]);
+
+        let out = render(t, &json!({ "flag": false })).unwrap().output;
+        assert!(out.contains("R body") && !out.contains("D body"), "{out:?}");
+    }
+
+    #[test]
+    fn test_embedded_control_tags() {
+        assert!(embedded_control_tags("{% if a %}\nx\n{% endif %}").is_empty());
+        assert!(embedded_control_tags("  {% endfor %}  \nplain text").is_empty());
+        assert_eq!(embedded_control_tags("a\n* {% for x in xs %}"), vec![1]);
+        assert_eq!(embedded_control_tags("lit {% else %} marker"), vec![0]);
+        assert_eq!(embedded_control_tags("{% if a %}{% endif %}"), vec![0]);
+        assert_eq!(embedded_control_tags("{% if a %}trailing"), vec![0]);
+
+        assert!(is_control_line("  {% if a %}"));
+        assert!(!is_control_line("* {% if a %}"));
     }
 
     #[test]
@@ -1543,4 +1876,34 @@ Now answer."#;
         let warnings = &ir.meta.as_ref().unwrap().warnings;
         assert!(warnings.iter().any(|w| w.contains("duplicate node id")));
     }
+    #[test]
+    fn rejects_a_second_else_in_one_if_block() {
+        // Two depth-1 separators make the renderer emit the text after the first
+        // while anchoring provenance on the last, so a rule body can appear in the
+        // output while coverage reports its rule uncovered. The unreachable-rule
+        // soundness argument reasons from guard chains to what renders, so it
+        // loses its footing on such a template. Reject it at parse time instead.
+        let template = concat!(
+            "// @rule RULE:D category=p priority=2\n",
+            "D body\n",
+            "{% if flag %}\n",
+            "x\n",
+            "{% else %}\n",
+            "// @rule RULE:R category=p priority=1\n",
+            "R body\n",
+            "{% else %}\n",
+            "y\n",
+            "{% endif %}\n"
+        );
+        assert_eq!(duplicate_else_lines(template), vec![7]);
+        let err = render(template, &serde_json::json!({"flag": false}))
+            .expect_err("a second else must be rejected");
+        assert!(matches!(err, TemplateError::ParseError { line: 8, .. }), "got {err:?}");
+
+        // A single else in the same shape stays legal and renders as before.
+        let ok = template.replace("{% else %}\ny\n", "");
+        assert!(duplicate_else_lines(&ok).is_empty());
+        assert!(render(&ok, &serde_json::json!({"flag": false})).is_ok());
+    }
+
 }
