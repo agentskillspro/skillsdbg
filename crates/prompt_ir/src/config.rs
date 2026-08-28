@@ -81,8 +81,25 @@ pub struct AnalysisConfig {
     pub timeout_ms: u64,
 }
 
+/// Wall-clock budget for a single analysis request, in milliseconds.
+///
+/// The default is 60s and was, until this became configurable, the only value:
+/// a request slower than it surfaced as a connection failure, with nothing to
+/// indicate a deadline had passed. That is a poor default for current models,
+/// many of which emit a long reasoning trace before their answer and
+/// legitimately need more than a minute on a large prompt. Silently treating
+/// "slow" as "unavailable" is how a property of this client can be mistaken for
+/// a property of a model family.
+///
+/// Override with `PROMPTDBG_ANALYSIS_TIMEOUT_MS` (accepted range 1s to 30min).
+/// The default is deliberately unchanged so that previously published
+/// measurements remain reproducible.
 fn default_analysis_timeout() -> u64 {
-    60000
+    std::env::var("PROMPTDBG_ANALYSIS_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| (1_000..=1_800_000).contains(ms))
+        .unwrap_or(60_000)
 }
 
 impl Default for AnalysisConfig {
