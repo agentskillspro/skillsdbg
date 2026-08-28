@@ -1060,7 +1060,19 @@ fn print_mutation_pretty(r: &prompt_runtime::MutationReport) {
     );
     println!("\nBy operator:");
     for (op, stats) in &r.by_operator {
-        println!("  {:<16} {}/{}", op, stats.killed, stats.total);
+        // Metadata-only mutants edit annotation comments, which are stripped
+        // before the prompt reaches the model, so no output-based oracle can see
+        // them. Call the two classes out rather than reporting one total.
+        let class = if stats.metadata_only == 0 {
+            String::new()
+        } else {
+            format!(
+                "  ({} metadata-only, {} body-carrying)",
+                stats.metadata_only,
+                stats.total - stats.metadata_only
+            )
+        };
+        println!("  {:<16} {}/{}{}", op, stats.killed, stats.total, class);
     }
     if !r.survivors.is_empty() {
         println!("\nSurvived ({}):", r.survivors.len());

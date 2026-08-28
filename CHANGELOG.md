@@ -6,7 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-Tracking changes since 0.1.0. Empty until the next release.
+Tracking changes since 0.1.0.
+
+### Added
+
+- `prompt_template::guard_chains` — the enclosing `{% if %}` / `{% else %}` / `{% for %}` context of every source line, computed from the renderer's own block scanners. Static analysis over rules now consumes this instead of re-deriving block structure, so the analyser and the renderer cannot disagree about where a branch begins or ends.
+- `prompt_template::is_control_line` and `prompt_template::embedded_control_tags` — the renderer's control-flow dispatch rule, and a check for control tags that are not alone on their line, for callers that want to reject ambiguous templates.
+- `Mutant::metadata_only` (also on `MutantStatus`, and counted in `OperatorStats::metadata_only`) — flags mutants that edit annotation comments only. Annotations are stripped before rendering, so these can be killed by the structural trace oracle but never by an output oracle. `promptdbg mutate` reports the two classes separately.
+
+### Fixed
+
+- **`SwapRules` no longer crosses control-flow boundaries.** It paired consecutive rule annotations in source order regardless of guard context, so a "reordering" could move an instruction into or out of a branch or a loop body. A pair is now mutated only when both rules have identical guard chains.
+- **Unreachable-rule analysis no longer reports false positives on embedded control tags.** The renderer treats `{% else %}` as a branch separator wherever it appears on a line; the analyser recognised it only when it was alone on the line. The two now share one definition, so a rule the renderer does render is never reported as always-shadowed.
+- **Line-removing mutations preserve the template's trailing newline.** Rebuilding a mutant from `str::lines` dropped the final terminator, so dropping the last line of a newline-terminated prompt shifted the rendered output by one newline and looked like a behaviour change.
+- `DropRule` sites whose annotation labels no body (the next line is another annotation or a control tag) are tagged `metadata_only` rather than being silently mixed in with drops that remove instruction text.
 
 ## [0.1.0] - 2025-12-25
 

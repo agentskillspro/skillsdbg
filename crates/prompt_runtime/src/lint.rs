@@ -10,51 +10,17 @@
 //! renders, `D` does too. This avoids false positives across mutually exclusive
 //! branches and is intentionally conservative (strictly-higher priority only, so
 //! equal-priority peers are not flagged).
+//!
+//! That argument only holds if the guard chains this analysis reasons about are the
+//! ones the renderer actually enforces. They are: [`prompt_template::guard_chains`]
+//! is computed from the renderer's own block scanners, so a tag the renderer treats
+//! as a branch separator is one this analysis sees too, and vice versa. Deriving the
+//! chains separately here is what previously let the analyser report a rule as
+//! unreachable in a template the renderer in fact rendered it in (see
+//! `test_embedded_else_is_a_real_separator`).
 
 use prompt_ir::{IRKind, PromptDiagnostic, PromptIR};
-
-/// A single enclosing guard on a source line.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Guard {
-    IfTrue(u32),
-    IfElse(u32),
-    For(u32),
-}
-
-/// The guard chain (enclosing `{% if %}`/`{% for %}` context) for every source line.
-fn guard_chains(template: &str) -> Vec<Vec<Guard>> {
-    let mut stack: Vec<Guard> = Vec::new();
-    let mut per_line: Vec<Vec<Guard>> = Vec::new();
-
-    for line in template.lines() {
-        let idx = per_line.len() as u32;
-        // A line's guards are the enclosing stack as it stands before this line opens
-        // or closes a block.
-        per_line.push(stack.clone());
-
-        if let Some(inner) = line
-            .trim()
-            .strip_prefix("{%")
-            .and_then(|s| s.strip_suffix("%}"))
-            .map(str::trim)
-        {
-            if inner.strip_prefix("if ").is_some() {
-                stack.push(Guard::IfTrue(idx));
-            } else if inner == "else" {
-                if let Some(Guard::IfTrue(l)) = stack.last().copied() {
-                    *stack.last_mut().unwrap() = Guard::IfElse(l);
-                }
-            } else if inner == "endif" {
-                stack.pop();
-            } else if inner.starts_with("for ") {
-                stack.push(Guard::For(idx));
-            } else if inner == "endfor" {
-                stack.pop();
-            }
-        }
-    }
-    per_line
-}
+use prompt_template::{guard_chains, Guard};
 
 /// True when `outer` is a prefix of `inner` (outer encloses or equals inner's region).
 fn is_prefix(outer: &[Guard], inner: &[Guard]) -> bool {
@@ -132,6 +98,39 @@ mod tests {
         assert!(unreachable_rules(&build_ir(eq, "f", 1), eq).is_empty());
         let uncat = "// @rule RULE:A priority=1\n// @rule RULE:B priority=9\nhi";
         assert!(unreachable_rules(&build_ir(uncat, "f", 1), uncat).is_empty());
+    }
+
+    /// Regression: an `{% else %}` embedded in prose is a real branch separator to
+    /// the renderer, so the analyser must see it too.
+    ///
+    /// With `flag = false` the renderer emits `RULE:R` and not `RULE:D`, so `R` is
+    /// not shadowed. The analyser used to recognise a control tag only when it was
+    /// alone on its line, put both rules in the same region, and report `R`
+    /// unreachable: a false positive, and a hole in the soundness argument above.
+    #[test]
+    fn test_embedded_else_is_a_real_separator() {
+        let t = "{% if flag %}\n\
+                 // @rule RULE:D category=p priority=2\n\
+                 D body\n\
+                 literal {% else %} marker\n\
+                 // @rule RULE:R category=p priority=1\n\
+                 R body\n\
+                 {% endif %}";
+
+        // The renderer really does treat the embedded tag as the separator.
+        let out = prompt_template::render(t, &serde_json::json!({ "flag": false }))
+            .unwrap()
+            .output;
+        assert!(out.contains("R body"), "renderer should emit R: {out:?}");
+        assert!(!out.contains("D body"), "renderer should not emit D: {out:?}");
+
+        // So the analyser must not claim R is always shadowed by D.
+        let d = unreachable_rules(&build_ir(t, "f", 1), t);
+        assert!(d.is_empty(), "expected no diagnostics, got {d:?}");
+
+        // The stricter reading (a control tag must be alone on its line) flags the
+        // line, for callers that prefer to reject such templates outright.
+        assert_eq!(prompt_template::embedded_control_tags(t), vec![3]);
     }
 
     #[test]
