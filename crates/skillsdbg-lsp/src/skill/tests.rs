@@ -127,10 +127,16 @@ fn detects_skill_documents() {
         &url("file:///x/a.prompt.rtpl"),
         "---\nname: a\ndescription: b\n---\n"
     ));
-    assert_eq!(
-        skill_dir(&url("file:///x/deploy/SKILL.md")),
-        Some(PathBuf::from("/x/deploy"))
-    );
+    // A file URL needs a drive letter to be a path on Windows.
+    let (skill_url, dir) = if cfg!(windows) {
+        (
+            "file:///C:/x/deploy/SKILL.md",
+            PathBuf::from("C:\\x\\deploy"),
+        )
+    } else {
+        ("file:///x/deploy/SKILL.md", PathBuf::from("/x/deploy"))
+    };
+    assert_eq!(skill_dir(&url(skill_url)), Some(dir));
     assert_eq!(skill_dir(&url("untitled:Untitled-1")), None);
 }
 
