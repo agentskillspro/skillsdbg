@@ -1,284 +1,103 @@
 import * as vscode from 'vscode';
-import * as path from 'path';
 import {
     LanguageClient,
     LanguageClientOptions,
     ServerOptions,
-    TransportKind,
 } from 'vscode-languageclient/node';
+import { requireBinary, resolveBinary, showInstallHelp } from './binary';
+import { registerDebugger } from './debug';
+import { PREVIEW_SCHEME, PreviewProvider } from './preview';
+import { registerPromptCommands } from './promptCommands';
+import { registerSkillCommands, SkillCodeLensProvider } from './skillCommands';
+import { SkillsdbgTaskProvider } from './util';
 
 let client: LanguageClient | undefined;
 
-export async function activate(context: vscode.ExtensionContext) {
-    console.log('PromptDbg extension activating...');
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+    const binary = () => requireBinary(context);
 
-    // Start the language server
-    await startLanguageServer(context);
+    const previews = new PreviewProvider(binary);
+    context.subscriptions.push(
+        previews,
+        vscode.workspace.registerTextDocumentContentProvider(PREVIEW_SCHEME, previews),
+        vscode.languages.registerCodeLensProvider(
+            [{ language: 'skill' }, { scheme: 'file', pattern: '**/SKILL.md' }],
+            new SkillCodeLensProvider(),
+        ),
+        vscode.tasks.registerTaskProvider('skillsdbg', new SkillsdbgTaskProvider(() => resolveBinary(context).path)),
+        vscode.commands.registerCommand('skillsdbg.install', async () => {
+            if (await showInstallHelp()) {
+                await restartServer(context);
+            }
+        }),
+        vscode.commands.registerCommand('skillsdbg.restartServer', () => restartServer(context)),
+        vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('skillsdbg.path') || e.affectsConfiguration('skillsdbg.serverPath')) {
+                void restartServer(context);
+            }
+        }),
+    );
 
-    // Register commands
-    registerCommands(context);
+    registerSkillCommands(context, previews, binary);
+    registerPromptCommands(context, binary);
+    registerDebugger(context, binary);
 
-    // Register debug adapter
-    registerDebugAdapter(context);
-
-    console.log('PromptDbg extension activated');
+    await startServer(context, true);
 }
 
-async function startLanguageServer(context: vscode.ExtensionContext) {
-    const config = vscode.workspace.getConfiguration('promptdbg');
-    let serverPath = config.get<string>('serverPath');
-
-    // Use bundled server if no custom path
-    if (!serverPath) {
-        // Look for the server binary in various locations
-        const possiblePaths = [
-            path.join(context.extensionPath, 'bin', 'promptdbg-lsp'),
-            path.join(context.extensionPath, '..', '..', 'target', 'release', 'promptdbg'),
-            path.join(context.extensionPath, '..', '..', 'target', 'debug', 'promptdbg'),
-        ];
-
-        for (const p of possiblePaths) {
-            try {
-                await vscode.workspace.fs.stat(vscode.Uri.file(p));
-                serverPath = p;
-                break;
-            } catch {
-                // File doesn't exist, try next
-            }
+async function startServer(context: vscode.ExtensionContext, background: boolean): Promise<void> {
+    const resolution = resolveBinary(context);
+    if (!resolution.path) {
+        const help = showInstallHelp(resolution).then((retry) => (retry ? startServer(context, false) : undefined));
+        // At activation (background), don't block on the notification.
+        if (!background) {
+            await help;
         }
-    }
-
-    if (!serverPath) {
-        vscode.window.showWarningMessage(
-            'PromptDbg LSP server not found. Some features may not work. ' +
-            'Please build the server or set promptdbg.serverPath in settings.'
-        );
         return;
     }
 
-    const serverOptions: ServerOptions = {
-        run: {
-            command: serverPath,
-            args: ['lsp'],
-            transport: TransportKind.stdio,
-        },
-        debug: {
-            command: serverPath,
-            args: ['lsp', '--verbose'],
-            transport: TransportKind.stdio,
-        },
-    };
-
+    // No `transport`: the client then speaks stdio without appending `--stdio`,
+    // so the server runs as exactly `skillsdbg lsp`.
+    const serverOptions: ServerOptions = { command: resolution.path, args: ['lsp'] };
     const clientOptions: LanguageClientOptions = {
         documentSelector: [
+            { scheme: 'file', language: 'skill' },
             { scheme: 'file', language: 'prompt' },
-            { scheme: 'file', pattern: '**/*.prompt.rtpl' },
+            // Also when SKILL.md is opened in plain Markdown mode.
             { scheme: 'file', pattern: '**/SKILL.md' },
+            { scheme: 'file', pattern: '**/*.prompt.rtpl' },
         ],
         synchronize: {
             fileEvents: [
-                vscode.workspace.createFileSystemWatcher('**/*.prompt.rtpl'),
                 vscode.workspace.createFileSystemWatcher('**/SKILL.md'),
+                vscode.workspace.createFileSystemWatcher('**/*.prompt.rtpl'),
             ],
         },
     };
 
-    client = new LanguageClient(
-        'promptdbg',
-        'PromptDbg Language Server',
-        serverOptions,
-        clientOptions
-    );
-
-    await client.start();
+    client = new LanguageClient('skillsdbg', 'skillsdbg', serverOptions, clientOptions);
+    try {
+        await client.start();
+    } catch (e) {
+        vscode.window.showErrorMessage(
+            `skillsdbg language server failed to start (${resolution.path} lsp): ${e instanceof Error ? e.message : e}`,
+        );
+    }
 }
 
-function registerCommands(context: vscode.ExtensionContext) {
-    // Debug command
-    context.subscriptions.push(
-        vscode.commands.registerCommand('promptdbg.debug', async (uri?: string) => {
-            const fileUri = uri
-                ? vscode.Uri.parse(uri)
-                : vscode.window.activeTextEditor?.document.uri;
-
-            if (!fileUri) {
-                vscode.window.showErrorMessage('No prompt file selected');
-                return;
-            }
-
-            vscode.debug.startDebugging(undefined, {
-                type: 'promptdbg',
-                request: 'launch',
-                name: 'Debug Prompt',
-                program: fileUri.fsPath,
-                stopOnEntry: true,
-            });
-        })
-    );
-
-    // Run tests command
-    context.subscriptions.push(
-        vscode.commands.registerCommand('promptdbg.runTests', async (uri?: string, ruleId?: string) => {
-            const fileUri = uri
-                ? vscode.Uri.parse(uri)
-                : vscode.window.activeTextEditor?.document.uri;
-
-            if (!fileUri) {
-                vscode.window.showErrorMessage('No prompt file selected');
-                return;
-            }
-
-            const terminal = vscode.window.createTerminal('PromptDbg Tests');
-            const args = ruleId ? `--rule "${ruleId}"` : '';
-            terminal.sendText(`promptdbg test "${fileUri.fsPath}" ${args}`);
-            terminal.show();
-        })
-    );
-
-    // Analyze command
-    context.subscriptions.push(
-        vscode.commands.registerCommand('promptdbg.analyze', async () => {
-            const editor = vscode.window.activeTextEditor;
-            if (!editor) {
-                vscode.window.showErrorMessage('No active editor');
-                return;
-            }
-
-            const terminal = vscode.window.createTerminal('PromptDbg Analyze');
-            terminal.sendText(`promptdbg analyze "${editor.document.uri.fsPath}"`);
-            terminal.show();
-        })
-    );
-
-    // Render command
-    context.subscriptions.push(
-        vscode.commands.registerCommand('promptdbg.render', async () => {
-            const editor = vscode.window.activeTextEditor;
-            if (!editor) {
-                vscode.window.showErrorMessage('No active editor');
-                return;
-            }
-
-            const contextInput = await vscode.window.showInputBox({
-                prompt: 'Enter JSON context (or leave empty)',
-                placeHolder: '{"name": "World"}',
-            });
-
-            const terminal = vscode.window.createTerminal('PromptDbg Render');
-            const contextArg = contextInput ? `-c '${contextInput}'` : '';
-            terminal.sendText(`promptdbg render "${editor.document.uri.fsPath}" ${contextArg}`);
-            terminal.show();
-        })
-    );
-
-    // Debug Skill command
-    context.subscriptions.push(
-        vscode.commands.registerCommand('promptdbg.debugSkill', async () => {
-            const editor = vscode.window.activeTextEditor;
-            if (!editor) {
-                vscode.window.showErrorMessage('No active editor');
-                return;
-            }
-
-            const skillArgs = await vscode.window.showInputBox({
-                prompt: 'Enter skill arguments ($ARGUMENTS)',
-                placeHolder: 'search query',
-            });
-
-            vscode.debug.startDebugging(undefined, {
-                type: 'promptdbg',
-                request: 'launch',
-                name: 'Debug Skill',
-                program: editor.document.uri.fsPath,
-                skillArgs: skillArgs || '',
-                templateOnly: true,
-                stopOnEntry: true,
-            });
-        })
-    );
-}
-
-function registerDebugAdapter(context: vscode.ExtensionContext) {
-    // Register debug configuration provider
-    context.subscriptions.push(
-        vscode.debug.registerDebugConfigurationProvider('promptdbg', {
-            resolveDebugConfiguration(
-                _folder: vscode.WorkspaceFolder | undefined,
-                config: vscode.DebugConfiguration,
-                _token?: vscode.CancellationToken
-            ): vscode.ProviderResult<vscode.DebugConfiguration> {
-                // If no config, create a default one
-                if (!config.type && !config.request && !config.name) {
-                    const editor = vscode.window.activeTextEditor;
-                    if (editor && editor.document.languageId === 'prompt') {
-                        config.type = 'promptdbg';
-                        config.name = 'Debug Prompt';
-                        config.request = 'launch';
-                        config.program = '${file}';
-                        config.stopOnEntry = true;
-                    }
-                }
-
-                // Ensure program is set
-                if (!config.program) {
-                    return vscode.window.showInformationMessage(
-                        'Cannot find a prompt file to debug'
-                    ).then(_ => undefined);
-                }
-
-                return config;
-            },
-        })
-    );
-
-    // Register debug adapter descriptor factory
-    context.subscriptions.push(
-        vscode.debug.registerDebugAdapterDescriptorFactory('promptdbg', {
-            createDebugAdapterDescriptor(
-                _session: vscode.DebugSession,
-                _executable: vscode.DebugAdapterExecutable | undefined
-            ): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
-                const config = vscode.workspace.getConfiguration('promptdbg');
-                let serverPath = config.get<string>('serverPath');
-
-                if (!serverPath) {
-                    // Try to find the bundled server
-                    const possiblePaths = [
-                        path.join(context.extensionPath, 'bin', 'promptdbg-dap'),
-                        path.join(context.extensionPath, '..', '..', 'target', 'release', 'promptdbg'),
-                        path.join(context.extensionPath, '..', '..', 'target', 'debug', 'promptdbg'),
-                    ];
-
-                    for (const p of possiblePaths) {
-                        try {
-                            // Synchronous check for debug adapter
-                            const fs = require('fs');
-                            if (fs.existsSync(p)) {
-                                serverPath = p;
-                                break;
-                            }
-                        } catch {
-                            // Continue to next path
-                        }
-                    }
-                }
-
-                if (!serverPath) {
-                    vscode.window.showErrorMessage(
-                        'PromptDbg debug adapter not found. Please build the server.'
-                    );
-                    return undefined;
-                }
-
-                return new vscode.DebugAdapterExecutable(serverPath, ['dap']);
-            },
-        })
-    );
+async function restartServer(context: vscode.ExtensionContext): Promise<void> {
+    if (client) {
+        const old = client;
+        client = undefined;
+        try {
+            await old.stop();
+        } catch {
+            // already stopped
+        }
+    }
+    await startServer(context, false);
 }
 
 export function deactivate(): Thenable<void> | undefined {
-    if (!client) {
-        return undefined;
-    }
-    return client.stop();
+    return client?.stop();
 }

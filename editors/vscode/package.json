@@ -1,17 +1,18 @@
 {
-  "name": "promptdbg",
-  "displayName": "PromptDbg",
-  "description": "The IDE-grade debugger, language server, and static analyzer for LLM prompts. Breakpoints, traces, lint, and test generation for .prompt.rtpl files and Claude SKILL.md directories.",
+  "name": "skillsdbg",
+  "displayName": "skillsdbg — see what your Agent Skill sends",
+  "description": "See exactly what Claude Code receives when your SKILL.md runs: arguments filled in, !`commands` resolved, token cost, and what's broken. Step through it, debug it, share it.",
   "version": "0.1.0",
-  "publisher": "promptdbg",
-  "homepage": "https://promptdbg.dev",
-  "qna": "marketplace",
+  "publisher": "agentskillspro",
+  "license": "MIT",
+  "homepage": "https://skillsdbg.agentskillspro.com",
+  "qna": "https://github.com/agentskillspro/skillsdbg/discussions",
   "repository": {
     "type": "git",
-    "url": "https://github.com/skelf-research/lmdbg"
+    "url": "https://github.com/agentskillspro/skillsdbg"
   },
   "bugs": {
-    "url": "https://github.com/skelf-research/lmdbg/issues"
+    "url": "https://github.com/agentskillspro/skillsdbg/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -19,197 +20,500 @@
   "categories": [
     "Programming Languages",
     "Debuggers",
-    "Linters"
+    "Linters",
+    "AI"
   ],
   "keywords": [
-    "llm",
-    "prompt",
-    "prompt engineering",
-    "prompt debugger",
-    "debugger",
-    "openai",
-    "anthropic",
     "claude",
-    "ollama",
+    "claude code",
+    "agent skills",
+    "skill.md",
+    "skills",
+    "anthropic",
+    "prompt",
+    "debugger",
+    "token count",
     "language server",
     "lsp",
-    "dap",
-    "skill",
-    "templates",
-    "lint"
+    "dap"
   ],
   "activationEvents": [
+    "onLanguage:skill",
     "onLanguage:prompt",
-    "onDebugResolve:promptdbg",
-    "workspaceContains:**/*.prompt.rtpl",
-    "workspaceContains:**/SKILL.md"
+    "onDebugResolve:skillsdbg",
+    "onDebugDynamicConfigurations:skillsdbg",
+    "onFileSystem:skillsdbg-preview",
+    "workspaceContains:**/SKILL.md",
+    "workspaceContains:**/*.prompt.rtpl"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "languages": [
       {
+        "id": "skill",
+        "aliases": [
+          "Agent Skill",
+          "SKILL.md"
+        ],
+        "filenames": [
+          "SKILL.md"
+        ],
+        "configuration": "./skill-language-configuration.json"
+      },
+      {
         "id": "prompt",
-        "aliases": ["Prompt", "prompt"],
-        "extensions": [".prompt.rtpl", ".prompt"],
-        "filenames": ["SKILL.md"],
+        "aliases": [
+          "Prompt template",
+          "prompt"
+        ],
+        "extensions": [
+          ".prompt.rtpl",
+          ".prompt"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
+      {
+        "language": "skill",
+        "scopeName": "text.html.markdown.skill",
+        "path": "./syntaxes/skill.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.frontmatter": "yaml",
+          "meta.embedded.inline.shell": "shellscript"
+        }
+      },
       {
         "language": "prompt",
         "scopeName": "source.prompt",
         "path": "./syntaxes/prompt.tmLanguage.json"
       }
     ],
+    "breakpoints": [
+      {
+        "language": "skill"
+      },
+      {
+        "language": "prompt"
+      }
+    ],
     "debuggers": [
       {
-        "type": "promptdbg",
-        "label": "PromptDbg",
-        "program": "./out/debugAdapter.js",
-        "runtime": "node",
-        "languages": ["prompt"],
+        "type": "skillsdbg",
+        "label": "skillsdbg",
+        "languages": [
+          "skill",
+          "prompt"
+        ],
         "configurationAttributes": {
           "launch": {
-            "required": ["program"],
             "properties": {
+              "skill": {
+                "type": "string",
+                "description": "Path to the SKILL.md (or its directory) to step through.",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "string",
+                "description": "What you would type after /name, as one string (quote words the way you would in Claude Code). Fills $ARGUMENTS, $ARGUMENTS[N] and $N.",
+                "default": ""
+              },
+              "exec": {
+                "type": "boolean",
+                "description": "Run the skill's !`command` lines on this machine, as the agent would. Off by default: commands are shown, not run.",
+                "default": false
+              },
+              "timeout": {
+                "type": "number",
+                "description": "Seconds each !`command` may run with exec (default 120).",
+                "default": 120,
+                "minimum": 1
+              },
               "program": {
                 "type": "string",
-                "description": "Path to the prompt file to debug",
+                "description": "Path to the .prompt.rtpl template to debug.",
                 "default": "${file}"
               },
               "context": {
                 "type": "object",
-                "description": "JSON context for template variables",
+                "description": "Template variables (prompt templates).",
                 "default": {}
               },
               "contextFile": {
                 "type": "string",
-                "description": "Path to a JSON file with context variables"
+                "description": "Path to a JSON file with template variables (prompt templates)."
               },
               "templateOnly": {
                 "type": "boolean",
-                "description": "Run in template-only mode (no LLM call)",
+                "description": "Render only; don't call a model (prompt templates). Always on for skills.",
                 "default": false
               },
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "Stop on entry",
+                "description": "Pause before the first step.",
                 "default": true
               },
-              "skillArgs": {
+              "cwd": {
                 "type": "string",
-                "description": "Arguments for skill $ARGUMENTS substitution"
+                "description": "Project directory: where !`commands` run and ${CLAUDE_PROJECT_DIR}. Defaults to the workspace folder; relative paths are resolved from it.",
+                "default": "${workspaceFolder}"
               },
               "sessionId": {
                 "type": "string",
-                "description": "Session ID for skill execution"
-              },
-              "noCommands": {
-                "type": "boolean",
-                "description": "Disable command execution in skills",
-                "default": false
+                "description": "Value for ${CLAUDE_SESSION_ID} (generated if omitted)."
               }
             }
           }
         },
         "initialConfigurations": [
           {
-            "type": "promptdbg",
+            "type": "skillsdbg",
             "request": "launch",
-            "name": "Debug Prompt",
+            "name": "Step through skill",
+            "skill": "${file}",
+            "args": "",
+            "exec": false,
+            "stopOnEntry": true
+          },
+          {
+            "type": "skillsdbg",
+            "request": "launch",
+            "name": "Debug prompt template",
             "program": "${file}",
             "stopOnEntry": true
           }
         ],
         "configurationSnippets": [
           {
-            "label": "PromptDbg: Launch",
-            "description": "Debug a prompt file",
+            "label": "skillsdbg: Step through a skill",
+            "description": "Walk through what the agent receives when a SKILL.md runs",
             "body": {
-              "type": "promptdbg",
+              "type": "skillsdbg",
               "request": "launch",
-              "name": "Debug Prompt",
+              "name": "Step through skill",
+              "skill": "^\"\\${file}\"",
+              "args": "",
+              "exec": false,
+              "stopOnEntry": true
+            }
+          },
+          {
+            "label": "skillsdbg: Debug a prompt template",
+            "description": "Debug a .prompt.rtpl file",
+            "body": {
+              "type": "skillsdbg",
+              "request": "launch",
+              "name": "Debug prompt template",
               "program": "^\"\\${file}\"",
               "stopOnEntry": true
             }
           },
           {
-            "label": "PromptDbg: Template Only",
-            "description": "Debug template without LLM call",
+            "label": "skillsdbg: Render a prompt template (no model call)",
+            "description": "Debug a .prompt.rtpl file without calling a model",
             "body": {
-              "type": "promptdbg",
+              "type": "skillsdbg",
               "request": "launch",
-              "name": "Debug Template",
+              "name": "Render prompt template",
               "program": "^\"\\${file}\"",
               "templateOnly": true
-            }
-          },
-          {
-            "label": "PromptDbg: Debug Skill",
-            "description": "Debug a SKILL.md file",
-            "body": {
-              "type": "promptdbg",
-              "request": "launch",
-              "name": "Debug Skill",
-              "program": "^\"\\${file}\"",
-              "skillArgs": "",
-              "templateOnly": true,
-              "stopOnEntry": true
             }
           }
         ]
       }
     ],
+    "taskDefinitions": [
+      {
+        "type": "skillsdbg",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "skillsdbg subcommand, e.g. check, step, share, prompt."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Arguments after the subcommand."
+          }
+        }
+      }
+    ],
     "commands": [
       {
-        "command": "promptdbg.debug",
-        "title": "Debug Prompt",
-        "category": "PromptDbg"
+        "command": "skillsdbg.show",
+        "title": "Show what the agent receives",
+        "category": "skillsdbg",
+        "icon": "$(eye)"
       },
       {
-        "command": "promptdbg.runTests",
-        "title": "Run Tests",
-        "category": "PromptDbg"
+        "command": "skillsdbg.showExec",
+        "title": "Show what the agent receives (run !commands)",
+        "category": "skillsdbg",
+        "icon": "$(run)"
       },
       {
-        "command": "promptdbg.analyze",
-        "title": "Analyze Prompt",
-        "category": "PromptDbg"
+        "command": "skillsdbg.refreshPreview",
+        "title": "Refresh",
+        "category": "skillsdbg",
+        "icon": "$(refresh)"
       },
       {
-        "command": "promptdbg.render",
-        "title": "Render Template",
-        "category": "PromptDbg"
+        "command": "skillsdbg.openSource",
+        "title": "Open SKILL.md",
+        "category": "skillsdbg",
+        "icon": "$(go-to-file)"
       },
       {
-        "command": "promptdbg.debugSkill",
-        "title": "Debug Skill",
-        "category": "PromptDbg"
+        "command": "skillsdbg.step",
+        "title": "Step through skill",
+        "category": "skillsdbg",
+        "icon": "$(debug-step-over)"
+      },
+      {
+        "command": "skillsdbg.debugSkill",
+        "title": "Debug skill",
+        "category": "skillsdbg",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "skillsdbg.check",
+        "title": "Check all skills",
+        "category": "skillsdbg",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "skillsdbg.share",
+        "title": "Share what the agent receives",
+        "category": "skillsdbg",
+        "icon": "$(live-share)"
+      },
+      {
+        "command": "skillsdbg.debug",
+        "title": "Debug prompt template",
+        "category": "skillsdbg",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "skillsdbg.prompt.run",
+        "title": "Prompt: Run",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.prompt.debug",
+        "title": "Prompt: Debug in terminal",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.prompt.analyze",
+        "title": "Prompt: Analyze",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.prompt.render",
+        "title": "Prompt: Render",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.prompt.test",
+        "title": "Prompt: Generate tests",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.prompt.breakpoints",
+        "title": "Prompt: Suggest breakpoints",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.prompt.fix",
+        "title": "Prompt: Suggest fixes",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.install",
+        "title": "Install the skillsdbg CLI",
+        "category": "skillsdbg"
+      },
+      {
+        "command": "skillsdbg.restartServer",
+        "title": "Restart language server",
+        "category": "skillsdbg"
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "skillsdbg.show",
+          "when": "resourceFilename == SKILL.md && resourceScheme == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "skillsdbg.showExec",
+          "when": "resourceFilename == SKILL.md && resourceScheme == file",
+          "group": "1_skillsdbg@1"
+        },
+        {
+          "command": "skillsdbg.step",
+          "when": "resourceFilename == SKILL.md && resourceScheme == file",
+          "group": "1_skillsdbg@2"
+        },
+        {
+          "command": "skillsdbg.debugSkill",
+          "when": "resourceFilename == SKILL.md && resourceScheme == file",
+          "group": "1_skillsdbg@3"
+        },
+        {
+          "command": "skillsdbg.share",
+          "when": "resourceFilename == SKILL.md && resourceScheme == file",
+          "group": "1_skillsdbg@4"
+        },
+        {
+          "command": "skillsdbg.refreshPreview",
+          "when": "resourceScheme == skillsdbg-preview",
+          "group": "navigation@1"
+        },
+        {
+          "command": "skillsdbg.openSource",
+          "when": "resourceScheme == skillsdbg-preview",
+          "group": "navigation@2"
+        },
+        {
+          "command": "skillsdbg.debug",
+          "when": "resourceLangId == prompt",
+          "group": "navigation@1"
+        }
+      ],
       "editor/context": [
         {
+          "command": "skillsdbg.show",
+          "when": "resourceFilename == SKILL.md",
+          "group": "skillsdbg@1"
+        },
+        {
+          "command": "skillsdbg.step",
+          "when": "resourceFilename == SKILL.md",
+          "group": "skillsdbg@2"
+        },
+        {
+          "command": "skillsdbg.share",
+          "when": "resourceFilename == SKILL.md",
+          "group": "skillsdbg@3"
+        },
+        {
+          "command": "skillsdbg.debug",
           "when": "resourceLangId == prompt",
-          "command": "promptdbg.debug",
-          "group": "promptdbg"
+          "group": "skillsdbg@1"
+        },
+        {
+          "command": "skillsdbg.prompt.render",
+          "when": "resourceLangId == prompt",
+          "group": "skillsdbg@2"
+        },
+        {
+          "command": "skillsdbg.prompt.analyze",
+          "when": "resourceLangId == prompt",
+          "group": "skillsdbg@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "skillsdbg.show",
+          "when": "resourceFilename == SKILL.md",
+          "group": "skillsdbg@1"
+        },
+        {
+          "command": "skillsdbg.step",
+          "when": "resourceFilename == SKILL.md",
+          "group": "skillsdbg@2"
+        },
+        {
+          "command": "skillsdbg.share",
+          "when": "resourceFilename == SKILL.md",
+          "group": "skillsdbg@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "skillsdbg.refreshPreview",
+          "when": "resourceScheme == skillsdbg-preview"
+        },
+        {
+          "command": "skillsdbg.openSource",
+          "when": "resourceScheme == skillsdbg-preview"
+        },
+        {
+          "command": "skillsdbg.debug",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.run",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.debug",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.analyze",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.render",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.test",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.breakpoints",
+          "when": "editorLangId == prompt"
+        },
+        {
+          "command": "skillsdbg.prompt.fix",
+          "when": "editorLangId == prompt"
         }
       ]
     },
     "configuration": {
-      "title": "PromptDbg",
+      "title": "skillsdbg",
       "properties": {
-        "promptdbg.serverPath": {
+        "skillsdbg.path": {
           "type": "string",
           "default": "",
-          "description": "Path to the PromptDbg LSP server binary (leave empty to use bundled)"
+          "scope": "machine-overridable",
+          "markdownDescription": "Path to the `skillsdbg` binary. Leave empty to use `skillsdbg` from your `PATH`, `~/.local/bin` or `~/.cargo/bin`."
         },
-        "promptdbg.trace.server": {
+        "skillsdbg.serverPath": {
           "type": "string",
-          "enum": ["off", "messages", "verbose"],
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDeprecationMessage": "Use `#skillsdbg.path#` instead.",
+          "description": "Deprecated: use skillsdbg.path."
+        },
+        "skillsdbg.preview.refreshOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-render open 'what the agent receives' previews when you save the skill or a file next to it."
+        },
+        "skillsdbg.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show 'Show what the agent receives | Step | Debug | Share' above SKILL.md files."
+        },
+        "skillsdbg.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
           "default": "off",
-          "description": "Trace LSP communication"
+          "description": "Log traffic between VS Code and the skillsdbg language server."
         }
       }
     }
@@ -218,16 +522,12 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "lint": "eslint src --ext ts",
-    "test": "node ./out/test/runTest.js",
-    "package": "npx --yes @vscode/vsce package"
+    "package": "vsce package"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
-    "@typescript-eslint/eslint-plugin": "^6.0.0",
-    "@typescript-eslint/parser": "^6.0.0",
-    "eslint": "^8.0.0",
+    "@vscode/vsce": "^3.0.0",
     "typescript": "^5.0.0"
   },
   "dependencies": {
