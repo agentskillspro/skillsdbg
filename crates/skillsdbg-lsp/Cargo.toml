@@ -1,0 +1,25 @@
+[package]
+name = "skillsdbg-lsp"
+description = "tower-lsp Language Server Protocol implementation for .prompt.rtpl and SKILL.md files. Part of skillsdbg."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["llm", "prompt", "lsp", "debugger", "tower-lsp"]
+categories = ["development-tools::ide", "command-line-utilities"]
+
+[dependencies]
+skillsdbg-core = { workspace = true }
+skillsdbg-ir = { workspace = true }
+skillsdbg-template = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tower-lsp = { workspace = true }
+once_cell = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
