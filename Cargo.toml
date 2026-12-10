@@ -78,7 +78,6 @@ skillsdbg-slm = { path = "crates/skillsdbg-slm", version = "0.1.0" }
 skillsdbg-runtime = { path = "crates/skillsdbg-runtime", version = "0.1.0" }
 skillsdbg-lsp = { path = "crates/skillsdbg-lsp", version = "0.1.0" }
 skillsdbg-dap = { path = "crates/skillsdbg-dap", version = "0.1.0" }
-skillsdbg-tests = { path = "crates/skillsdbg-tests", version = "0.1.0" }
 
 [profile.release]
 lto = "thin"

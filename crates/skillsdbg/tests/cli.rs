@@ -131,10 +131,21 @@ fn exec_runs_commands_in_the_project_and_reports_aborts() {
         .unwrap()
         .trim()
         .to_string();
-    assert_eq!(
-        std::fs::canonicalize(pwd).unwrap(),
-        std::fs::canonicalize(proj.path()).unwrap()
-    );
+    // Git Bash on Windows prints MSYS paths (`/c/...`); compare on Unix only.
+    if cfg!(unix) {
+        assert_eq!(
+            std::fs::canonicalize(&pwd).unwrap(),
+            std::fs::canonicalize(proj.path()).unwrap()
+        );
+    } else {
+        let name = proj
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        assert!(pwd.ends_with(&name), "{pwd} isn't the project folder");
+    }
     assert!(t["aborted"].as_str().unwrap().contains("exit 3"));
     assert_eq!(
         t["commands"][2]["status"], "not_run",

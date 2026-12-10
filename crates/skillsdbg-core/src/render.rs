@@ -1,5 +1,5 @@
 //! Turning a SKILL.md into the text the agent receives, the way Claude Code
-//! does it (https://code.claude.com/docs/en/skills):
+//! does it (<https://code.claude.com/docs/en/skills>):
 //!
 //! 1. Before it runs, only the listing line (name, description and
 //!    `when_to_use`, cut at 1536 characters) is in context.
@@ -689,7 +689,7 @@ mod tests {
     }
 
     /// The documented rules, case by case
-    /// (https://code.claude.com/docs/en/skills#available-string-substitutions).
+    /// (<https://code.claude.com/docs/en/skills#available-string-substitutions>).
     #[test]
     fn substitution_rules_match_the_docs() {
         let render_body = |fm: &str, body: &str, args: &str| {

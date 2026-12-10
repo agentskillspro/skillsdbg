@@ -1,6 +1,6 @@
 //! Finding SKILL.md files, and telling apart the ones the agent loads.
 //!
-//! Claude Code loads (https://code.claude.com/docs/en/skills#where-skills-live):
+//! Claude Code loads (<https://code.claude.com/docs/en/skills#where-skills-live>):
 //! - personal skills: `~/.claude/skills/<name>/SKILL.md`;
 //! - project skills: `.claude/skills/<name>/SKILL.md` in the start directory
 //!   and every parent up to the repository root;

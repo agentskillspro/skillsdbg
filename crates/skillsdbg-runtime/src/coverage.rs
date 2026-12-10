@@ -7,7 +7,7 @@
 //! - **Structural** — derived from [`skillsdbg_template::RenderResult::rendered_lines`]:
 //!   a node is covered when its source line falls inside a rendered (taken) region.
 //!   Deterministic and provider-free.
-//! - **Trace** — derived from the execution [`PromptTrace`]: a rule is covered when
+//! - **Trace** — derived from the execution [`skillsdbg_ir::PromptTrace`]: a rule is covered when
 //!   it appears in `rules_used` of a non-planning step. This reads back what the
 //!   debugger's trace actually recorded, validating it against the structural view.
 //!   For the deterministic engine the two coincide by construction; a divergent

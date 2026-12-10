@@ -132,11 +132,11 @@ pub struct CommandExecution {
 /// A markdown link found in the skill body.
 #[derive(Debug, Clone)]
 pub struct MarkdownLink {
-    /// Display text [text]
+    /// Display text `[text]`
     pub text: String,
-    /// Target path (path/to/file.md)
+    /// Target path `(path/to/file.md)`
     pub target: String,
-    /// Source range of the entire [text](target)
+    /// Source range of the entire `[text](target)`
     pub range: TextRange,
 }
 

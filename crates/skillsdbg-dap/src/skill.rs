@@ -7,7 +7,7 @@
 //! run is, and breakpoints on those lines stop it.
 //!
 //! The run is one call to
-//! [`render::render_with`](skillsdbg_core::render::render_with) on its own
+//! [`render::render_with`] on its own
 //! thread, with a [`Hooks`] implementation in the loop: `before` each
 //! command it walks the steps up to that command, stopping where the
 //! debugger asks to, and says whether to run it; `after` it streams the
