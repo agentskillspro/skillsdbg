@@ -321,5 +321,6 @@ skillsdbg is part of [AgentSkillsPro](https://www.agentskillspro.com), alongside
 - [pruf](https://pruf.agentskillspro.com): does your skill fire when it should?
 - [kungfu](https://kungfu.agentskillspro.com): is it safe to install?
 - [serum](https://serum.agentskillspro.com): which model should run it?
+- [promptel](https://promptel.agentskillspro.com): can I write this prompt once and ship it anywhere?
 
 MIT licensed.
