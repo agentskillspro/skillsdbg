@@ -1,14 +1,14 @@
 name: Feature request
-description: Suggest a new capability or improvement for PromptDbg.
+description: Suggest a new capability or improvement for skillsdbg.
 title: "[feature] "
 labels: ["enhancement", "triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the feature idea! For bigger changes — new providers, new debug modes, new editor integrations — it's often quicker to scope the design via a [Discussion](https://github.com/skelf-research/lmdbg/discussions) first. Smaller, focused requests work well here.
+        Thanks for the feature idea! For bigger changes (support for another agent, new commands, new editor integrations) it's often quicker to scope the design via a [Discussion](https://github.com/agentskillspro/skillsdbg/discussions) first. Smaller, focused requests work well here.
 
-        Check the [roadmap](https://github.com/skelf-research/lmdbg/blob/main/docs/roadmap.md) — your idea may already be on the list.
+        Check the [roadmap](https://github.com/agentskillspro/skillsdbg/blob/main/docs/roadmap.md) — your idea may already be on the list.
 
   - type: textarea
     id: problem
@@ -23,7 +23,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: How would you like PromptDbg to behave?
+      description: How would you like skillsdbg to behave?
     validations:
       required: true
 
@@ -39,13 +39,15 @@ body:
       label: Which surface would this touch?
       multiple: true
       options:
-        - CLI (`promptdbg ...`)
+        - CLI (`skillsdbg ...`)
+        - Skill rendering (`show` / `step` / `check`)
+        - Sharing (`share`)
         - VS Code extension
         - Language Server (LSP)
         - Debug Adapter (DAP)
+        - Prompt templates (`skillsdbg prompt ...`)
+        - Install / packaging (npm, install.sh, cargo)
         - Rust library API
-        - Template syntax / IR
-        - Provider integration
         - Documentation
         - Other
     validations:

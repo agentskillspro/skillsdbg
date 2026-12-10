@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Questions and discussion
-    url: https://github.com/skelf-research/lmdbg/discussions
+    url: https://github.com/agentskillspro/skillsdbg/discussions
     about: Ask questions, share ideas, or show what you built. Best place for "how do I…" or "would you accept a PR for…" before filing an issue.
   - name: Documentation
-    url: https://promptdbg.dev
-    about: Full guides, CLI reference, API docs, FAQ, and the comparison to LangSmith / Promptfoo / PromptLayer / Helicone.
+    url: https://skillsdbg.agentskillspro.com
+    about: Guides, the CLI reference, the VS Code extension, and how skillsdbg renders a skill.
