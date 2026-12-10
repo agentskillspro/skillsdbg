@@ -7,7 +7,7 @@ use std::io::Write;
 
 use skillsdbg_core::parse::SubstKind;
 use skillsdbg_core::permission::Verdict;
-use skillsdbg_core::render::CommandStatus;
+use skillsdbg_core::render::{CommandRun, CommandStatus, Hooks, PendingCommand};
 use skillsdbg_core::spec;
 
 use crate::commands::show::{self, Target};
@@ -228,85 +228,12 @@ pub fn run(t: Target, no_pause: bool) -> Result<bool> {
         );
     }
     let ask = t.exec && p.flow == Flow::Step;
-    let mut run_all = !ask;
-    let mut quit = false;
-    let rendered = l.render(&args, t.opts(), &mut |cmd: &str| {
-        if quit {
-            return false;
-        }
-        if run_all {
-            println!("  {CYAN}▶{RESET} {}", ui::clip(&cmd.replace('\n', "; "), 90));
-            return true;
-        }
-        eprint!(
-            "  {CYAN}●{RESET} {BOLD}{}{RESET}\n    {DIM}↵ run · s skip · a run all · q stop{RESET} ",
-            ui::clip(&cmd.replace('\n', "; "), 90)
-        );
-        let _ = std::io::stderr().flush();
-        let mut line = String::new();
-        let _ = std::io::stdin().read_line(&mut line);
-        match line.trim() {
-            "s" | "skip" => false,
-            "a" | "all" => {
-                run_all = true;
-                true
-            }
-            "q" | "quit" | "stop" => {
-                quit = true;
-                false
-            }
-            _ => true,
-        }
-    });
-    for c in &rendered.commands {
-        let cmd = ui::clip(&c.command.replace('\n', "; "), 70);
-        let permission = match &c.permission {
-            Verdict::Allowed => String::new(),
-            Verdict::NotAllowed { subcommand } => format!(
-                "  {YELLOW}not pre-approved: `{}`{RESET}",
-                ui::clip(subcommand, 40)
-            ),
-            Verdict::Denied { rule, .. } => format!("  {RED}denied by {rule}{RESET}"),
-            Verdict::Ask { rule, .. } => format!("  {RED}ask rule {rule}{RESET}"),
-        };
-        match &c.status {
-            CommandStatus::NotRun => println!(
-                "  {DIM}line {}{RESET}  {cmd}  {DIM}→ not run{RESET}{permission}",
-                ui::rpad(&c.line.to_string(), 3)
-            ),
-            status => {
-                let (mark, detail) = match status {
-                    CommandStatus::Ran { exit, ms }
-                        if !status.fails_in(&c.command, rendered.shell) =>
-                    {
-                        (format!("{GREEN}✓{RESET}"), format!("exit {exit} · {ms} ms"))
-                    }
-                    CommandStatus::Ran { exit, ms } => (
-                        format!("{RED}✗{RESET}"),
-                        format!("{RED}exit {exit}{RESET} · {ms} ms"),
-                    ),
-                    CommandStatus::TimedOut { ms } => (
-                        format!("{RED}✗{RESET}"),
-                        format!("{RED}timed out{RESET} after {} s", ms / 1000),
-                    ),
-                    CommandStatus::Failed { error } => (format!("{RED}✗{RESET}"), error.clone()),
-                    CommandStatus::NotRun => unreachable!(),
-                };
-                println!(
-                    "  {DIM}line {}{RESET}  {mark} {cmd}  {DIM}{detail}{RESET}",
-                    ui::rpad(&c.line.to_string(), 3)
-                );
-                let out = &c.output;
-                for line in out.trim_end().lines().take(3) {
-                    println!("            {DIM}│ {}{RESET}", ui::clip(line, 90));
-                }
-                let more = out.trim_end().lines().count().saturating_sub(3);
-                if more > 0 {
-                    println!("            {DIM}│ … {more} more lines{RESET}");
-                }
-            }
-        }
-    }
+    let mut hooks = Breakpoints {
+        run_all: !ask,
+        quit: false,
+        shell: dry.shell,
+    };
+    let rendered = l.render(&args, t.opts(), &mut hooks);
     if let Some(why) = &rendered.aborted {
         show::aborted(&rendered, why);
         return Ok(false);
@@ -332,5 +259,95 @@ fn quoted(s: &str) -> String {
         format!("{YELLOW}nothing{RESET}")
     } else {
         format!("{CYAN}\"{}\"{RESET}", ui::clip(s, 70))
+    }
+}
+
+/// Phase 4's hooks: pause before each command (a breakpoint), and print
+/// each result as soon as it's known.
+struct Breakpoints {
+    run_all: bool,
+    quit: bool,
+    shell: skillsdbg_core::exec::Shell,
+}
+
+impl Hooks for Breakpoints {
+    fn before(&mut self, cmd: &PendingCommand) -> bool {
+        if self.quit {
+            return false;
+        }
+        let shown = ui::clip(&cmd.command.replace('\n', "; "), ui::columns().min(100) - 6);
+        if self.run_all {
+            println!("  {CYAN}▶{RESET} {shown}");
+            return true;
+        }
+        eprint!("  {CYAN}●{RESET} {BOLD}{shown}{RESET}\n    {DIM}↵ run · s skip · a run all · q stop{RESET} ");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        match line.trim() {
+            "s" | "skip" => false,
+            "a" | "all" => {
+                self.run_all = true;
+                true
+            }
+            "q" | "quit" | "stop" => {
+                self.quit = true;
+                false
+            }
+            _ => true,
+        }
+    }
+
+    fn after(&mut self, c: &CommandRun) {
+        let width = ui::columns().min(100);
+        let cmd = ui::clip(
+            &c.command.replace('\n', "; "),
+            width.saturating_sub(40).max(30),
+        );
+        let line_no = ui::rpad(&c.line.to_string(), 3);
+        let permission = match &c.permission {
+            Verdict::Allowed => String::new(),
+            Verdict::NotAllowed { subcommand } => {
+                format!(
+                    "  {YELLOW}not pre-approved: `{}`{RESET}",
+                    ui::clip(subcommand, 40)
+                )
+            }
+            Verdict::Denied { rule, .. } => format!("  {RED}denied by {rule}{RESET}"),
+            Verdict::Ask { rule, .. } => format!("  {RED}ask rule {rule}{RESET}"),
+        };
+        let (mark, detail) = match &c.status {
+            CommandStatus::NotRun => {
+                let row = format!(
+                    "  {DIM}line {line_no}{RESET}  {cmd}  {DIM}→ not run{RESET}{permission}"
+                );
+                println!("{}", ui::wrap(&row, 0, 12));
+                return;
+            }
+            CommandStatus::Ran { exit, ms } if !c.status.fails_in(&c.command, self.shell) => {
+                (format!("{GREEN}✓{RESET}"), format!("exit {exit} · {ms} ms"))
+            }
+            CommandStatus::Ran { exit, ms } => (
+                format!("{RED}✗{RESET}"),
+                format!("{RED}exit {exit}{RESET} · {ms} ms"),
+            ),
+            CommandStatus::TimedOut { ms } => (
+                format!("{RED}✗{RESET}"),
+                format!("{RED}timed out{RESET} after {} s", ms / 1000),
+            ),
+            CommandStatus::Failed { error } => (format!("{RED}✗{RESET}"), error.clone()),
+        };
+        println!("  {DIM}line {line_no}{RESET}  {mark} {cmd}  {DIM}{detail}{RESET}");
+        let out = c.output.trim_end();
+        for line in out.lines().take(3) {
+            println!(
+                "            {DIM}│ {}{RESET}",
+                ui::clip(line, width.saturating_sub(15))
+            );
+        }
+        let more = out.lines().count().saturating_sub(3);
+        if more > 0 {
+            println!("            {DIM}│ … {more} more lines{RESET}");
+        }
     }
 }
