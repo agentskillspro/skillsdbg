@@ -1,89 +1,71 @@
-# LSP and Debug Protocol
+# Editor support
 
-> **Deeper reference:** see the protocol-specific pages on the MkDocs site — [LSP Protocol](../documentation/docs/architecture/lsp-protocol.md) and [DAP Protocol](../documentation/docs/architecture/dap-protocol.md) — for the full message schema and lifecycle. This file is the quick in-repo snapshot.
+`skillsdbg lsp` is a language server and `skillsdbg dap` a debug adapter,
+both over stdio. The VS Code extension (`editors/vscode`) starts them for you.
+Any other editor can use them directly.
 
-PromptDbg exposes a rich set of editor integrations via LSP extensions and a Debug Adapter Protocol (DAP) endpoint. This document captures the behaviors clients should expect and illustrates how each capability translates into developer-facing value: structured editing, instant diagnostics, and reproducible debugging sessions.
+## Language server
 
-## LSP lifecycle
-1. **Initialization**
-   - `initialize` advertises support for document symbols, semantic tokens, diagnostics, and custom `prompt/*` requests.
-2. **Document sync**
-   - `textDocument/didOpen` and `didChange` trigger SLM IR generation with debounce.
-   - The resulting IR is cached alongside the `textDocument` version; stale IR is rejected when a debug request arrives with mismatched versions.
-3. **Symbols and structure**
-   - `textDocument/documentSymbol` maps IR nodes to standard `SymbolKind` values:
-     - `Rule` → `Method`
-     - `Condition` → `Event`
-     - `Breakpoint` → `Boolean`
-     - `Section` → `Namespace`
-4. **Semantic tokens**
-   - Template delimiters (`{% %}`, `{{ }}`) map to `keyword` and `macro`.
-   - IR annotations (`// @rule ...`) are tagged as `comment` with modifier `documentation`.
-5. **Code lenses**
-   - Above each rule node: `Run tests` (invokes generated tests) and `Toggle breakpoint`.
-   - Above each condition node: `Generate tests`.
-   - At the document level: `Debug prompt…` entry point.
-6. **Diagnostics**
-   - Template parser errors flow directly to `publishDiagnostics`.
-   - SLM `lint` diagnostics cover conflicting instructions, unreachable conditions, malformed annotations, and missing provider configuration hints.
+It treats a file as a skill if it is named `SKILL.md` (any case), or if its
+frontmatter has both `name` and `description`. `.prompt.rtpl` templates keep
+their own features.
 
-## Custom LSP methods
-- `prompt/getIr` – Return the cached `PromptIR` for tooling that wants direct access.
-- `prompt/listTests` – Fetch generated tests grouped by rule/condition.
-- `prompt/startDebug` – Convenience method for clients that do not implement the full DAP; accepts prompt URI, provider overrides, template context, and test input.
+| Feature | What you get |
+|---|---|
+| Diagnostics | Every `skillsdbg check` finding, as you type. Findings about another file link to it. The skill is re-checked when files in its folder change. |
+| Hover | Field docs; the listing line and its tokens on `name`/`description`; what a placeholder becomes; whether a command is pre-approved; a linked file's size, or the nearest match if it's missing. |
+| Completion | Frontmatter fields and values, tool names (including the exact `Bash(…)` entries your commands need), `$ARGUMENTS`/`$0`/named arguments/`${CLAUDE_…}`, and file paths after `](` or `${CLAUDE_SKILL_DIR}/`. |
+| Go to definition | Link targets, `${CLAUDE_SKILL_DIR}/…` and relative paths. |
+| Quick fixes | Names, broken links, unknown fields and tools, unquoted values, relative script paths, unquoted arguments in commands, `\|\| true` fallbacks, `context: fork`, and pre-approving a command in `allowed-tools`. |
+| Outline | Frontmatter fields, headings, commands and links. |
+| Semantic tokens | Placeholders, commands and link targets. |
 
-## Debug Adapter configuration
+### Neovim (0.11+)
 
-**Zero-config:** Just press F5. PromptDbg auto-detects providers from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.).
-
-For custom configurations, use standard VS Code-style launch configs:
-```jsonc
-{
-  "type": "promptdbg",
-  "request": "launch",
-  "name": "Debug Prompt",
-  "program": "${file}",
-  // All fields below are OPTIONAL - auto-detected if omitted
-  "provider": "openai",
-  "model": "gpt-4",
-  "envApiKey": "OPENAI_API_KEY",
-  "input": "User test message here...",
-  "templateContext": {
-    "user_is_expert": false,
-    "config": { "tone": "casual" }
-  }
-}
+```lua
+vim.lsp.config('skillsdbg', {
+  cmd = { 'skillsdbg', 'lsp' },
+  filetypes = { 'markdown' },
+  root_markers = { '.claude', '.git' },
+})
+vim.lsp.enable('skillsdbg')
 ```
 
-**Minimal config:** Only `program` is required. Provider/model auto-detected from environment.
+### Helix (`languages.toml`)
 
-## Breakpoint handling
-1. Client sets breakpoints by line/column via `setBreakpoints`.
-2. Server cross-references the current IR to find nodes covering the requested range.
-3. If the IR node is `IRKind::Breakpoint`, the breakpoint is bound directly to that node ID; otherwise a soft breakpoint is created on the enclosing rule/condition.
-4. The runtime reports breakpoint hits by node ID. When a match occurs, the DAP sends a `stopped` event with the source range from the IR.
-5. Breakpoints tied to missing/changed nodes are reported as `verified:false` until the IR refreshes.
+```toml
+[language-server.skillsdbg]
+command = "skillsdbg"
+args = ["lsp"]
 
-## Execution controls
-- `launch` – Validates provider config, template context, and IR availability. Supports `noDebug` for run-without-breakpoints.
-- `continue` – Resumes execution after a breakpoint hit by issuing the next runtime step.
-- `next` – Requests the runtime to advance to the next IR node transition (plan step, condition evaluation, or rule application).
-- `evaluate` – Allows ad-hoc test input or context changes mid-session; the runtime restarts execution with the updated parameters.
+[[language]]
+name = "markdown"
+language-servers = ["marksman", "skillsdbg"]
+```
 
-## Trace delivery
-- Each runtime step emits a `PromptTrace` fragment through DAP events or responses.
-- Steps include `kind` (`Plan`, `Execution`, `Breakpoint`, `Summary`), timestamps, textual explanations, partial answers, and lists of rule/condition/breakpoint IDs.
-- Clients should accumulate these steps to render timelines, rule hit counts, and final outputs.
+## Debug adapter
 
-## Error handling
-- Missing provider configuration → `launch` responds with a structured error explaining the required fields and available configuration locations.
-- Stale IR → server requests that the client save or re-open the file to refresh; debug launch is aborted rather than running with mismatched ranges.
-- Template evaluation failure → server returns diagnostics and a DAP `terminated` event without contacting the provider.
-- Provider or network errors → server includes HTTP status, response body (when safe), and hints for retries while preserving the collected trace up to the failure point.
+Launch configuration (`type: skillsdbg` in VS Code):
 
-## See also
+| Field | Meaning |
+|---|---|
+| `skill` | SKILL.md or its folder |
+| `args` | The arguments as typed after `/name` |
+| `exec` | Run the `` !`commands` `` for real (default: false) |
+| `autoMode` | Simulate auto mode: commands no rule allows don't abort |
+| `cwd` | The project folder commands run in (default: the workspace) |
+| `stopOnEntry` | Stop at the first phase |
+| `timeout` | Seconds per command (default 120, as in Claude Code) |
 
-- [Getting Started](getting-started.md) – Quick setup and first debug session
-- [Architecture Guide](architecture.md) – How LSP and DAP fit in the system
-- [Data Models](data-models.md) – `PromptIR` and `PromptTrace` definitions
-- [Provider Configuration](providers.md) – Provider setup and auto-detection
+The phases are frames: the listing line, the arguments, each placeholder,
+each command, and the output. Set breakpoints on the line of a placeholder
+or a command. Stepping moves phase by phase. At each stop you can inspect:
+
+- Arguments, Variables and the Command about to run (after substitution,
+  and whether it is pre-approved);
+- the results of earlier commands, the listing, the findings, and the output
+  so far.
+
+The Debug Console streams every phase and ends with the text the model
+reads. If the skill aborts, it ends with the reason. You can evaluate `$0`,
+`${CLAUDE_SKILL_DIR}`, `output` and similar expressions there.
