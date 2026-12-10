@@ -15,7 +15,7 @@ use crate::skills::{self, Loaded, RunOptions};
 use crate::ui::{self, BOLD, DIM, GREEN, RED, RESET, YELLOW};
 
 #[derive(Serialize)]
-struct Row {
+pub struct Row {
     /// What you'd type after `/` (plugin skills are `plugin:name`).
     name: String,
     path: String,
@@ -40,13 +40,14 @@ struct Row {
     order: Source,
 }
 
-pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
+/// Every skill relevant here (or under `path`), sorted worst first, and the
+/// paths that couldn't be read.
+pub fn rows(path: Option<&std::path::Path>) -> Result<(Vec<Row>, Vec<String>)> {
     let cwd = std::env::current_dir()?;
-    let home = discover::home_dir();
-    let (found, walk_errors) = match &path {
+    let (found, walk_errors) = match path {
         Some(p) => {
             let (files, errors) = discover::skill_files(p)?;
-            let found = files
+            let found: Vec<discover::Found> = files
                 .into_iter()
                 .map(|path| discover::Found {
                     path,
@@ -57,7 +58,6 @@ pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
         }
         None => skills::installed(),
     };
-
     let mut rows = Vec::new();
     for f in &found {
         match Loaded::read(f.path.clone(), f.source) {
@@ -80,6 +80,13 @@ pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
                 a.loaded,
             ))
     });
+    Ok((rows, walk_errors))
+}
+
+pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
+    let cwd = std::env::current_dir()?;
+    let home = discover::home_dir();
+    let (rows, walk_errors) = rows(path.as_deref())?;
 
     if json {
         println!(
@@ -118,10 +125,14 @@ pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
     );
 
     // Healthy personal skills are noise when you're working on a project.
-    let has_project = rows.iter().any(|r| r.order != Source::Personal);
-    let (shown, folded): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| {
-        all || !has_project || r.order != Source::Personal || r.errors > 0 || r.warnings > 0
-    });
+    let has_project = rows
+        .iter()
+        .any(|r| r.order != Source::Personal && !r.path.starts_with("~/"));
+    // Your own skills in your home folder (~/.claude/skills, ~/.agents/skills).
+    let in_home = |r: &Row| r.order == Source::Personal || r.path.starts_with("~/");
+    let (shown, folded): (Vec<&Row>, Vec<&Row>) = rows
+        .iter()
+        .partition(|r| all || !has_project || !in_home(r) || r.errors > 0 || r.warnings > 0);
 
     let name_w = shown
         .iter()
@@ -154,6 +165,7 @@ pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
             _ if r.hidden => format!("{DIM}hidden{RESET}"),
             Source::Personal | Source::Project => ui::tokens(r.listed),
             Source::Nested => format!("{DIM}later{RESET}"),
+            Source::Agents => format!("{DIM}–{RESET}"),
             Source::Plugin => format!("{DIM}plugin{RESET}"),
             Source::Other => format!("{DIM}–{RESET}"),
         };
@@ -169,8 +181,8 @@ pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
     }
     if !folded.is_empty() {
         println!(
-            "  {DIM}+ {} with no problems (~{} listed tokens) · skillsdbg --all{RESET}",
-            ui::plural(folded.len(), "personal skill", "personal skills"),
+            "  {DIM}+ {} in your home folder with no problems (~{} listed tokens) · skillsdbg --all{RESET}",
+            ui::plural(folded.len(), "skill", "skills"),
             ui::tokens(folded.iter().map(|r| r.listed).sum())
         );
     }
@@ -192,6 +204,9 @@ pub fn run(path: Option<PathBuf>, json: bool, all: bool) -> Result<bool> {
     );
     let legend = format!("{DIM}LISTED: listing tokens at startup · ON RUN: tokens when the skill runs, before command output (estimates; Claude Code may trim listings to its budget){RESET}");
     println!("  {}", ui::wrap(&legend, 2, 2));
+    if rows.iter().any(|r| r.order == Source::Agents) {
+        println!("  {DIM}agents: in .agents/skills, loaded by Codex and other Agent Skills agents, not Claude Code{RESET}");
+    }
     if rows.iter().any(|r| r.order == Source::Other) {
         println!("  {DIM}unloaded: not in a .claude/skills folder, so Claude Code doesn't load it{RESET}");
     }

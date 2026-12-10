@@ -2,7 +2,7 @@
 name: skillsdbg
 description: See exactly what an Agent Skill (SKILL.md) sends to the model, and find what breaks it at runtime - broken links, failing !`commands`, empty $0/$ARGUMENTS placeholders, wrong frontmatter, context cost. Use when the user asks to debug, test, preview, check or fix a skill, asks why a skill behaves oddly or aborts, or is writing a new skill.
 argument-hint: "[skill name or path] [arguments]"
-allowed-tools: Bash(skillsdbg *) Bash(npx -y @agentskillspro/skillsdbg *) Read Edit
+allowed-tools: Bash(skillsdbg) Bash(skillsdbg --json) Bash(skillsdbg check) Bash(skillsdbg check --format json) Bash(npx -y @agentskillspro/skillsdbg) Bash(npx -y @agentskillspro/skillsdbg check) Read
 ---
 
 # skillsdbg
@@ -11,6 +11,13 @@ skillsdbg is a CLI that renders a skill the way the agent does and checks it.
 Run it with Bash. If `skillsdbg` isn't installed, use
 `npx -y @agentskillspro/skillsdbg` in its place (it downloads on first use).
 Checking and previewing need no account and no network.
+
+This skill pre-approves only the read-only overview and check (`skillsdbg`,
+`skillsdbg check`, and their JSON forms); anything that writes files or runs
+a skill's commands asks the user first, as it should. Run each skillsdbg
+command as its own Bash call, not chained with `;`, `&&` or a pipe, and use
+`--json` (overview, `show`) or `--format json` (`check`) instead of piping
+into another program.
 
 ## Find the problem skills
 
@@ -41,12 +48,25 @@ values, command output or line numbers.
 ## Fix it
 
 ```sh
-skillsdbg check <skill>
+skillsdbg check --fix
 ```
 
-Every finding has a code, the line, and usually the exact fix (`help:`).
-Apply the fixes with Edit, then run `skillsdbg check <skill>` again until it
-reports no errors. `skillsdbg check --explain <code>` explains a code.
+Applies the safe repairs (mistyped paths, YAML quoting and types, tool-name
+typos, relative script paths, scripts that aren't executable) to every
+project skill, prints what it changed, and lists what's left. Start with it:
+the repairs are mechanical and each one is listed, so the user can review
+them with `git diff`. Each remaining finding has a code, the line, and
+usually the exact fix (`help:`): apply those with Edit, then run
+`skillsdbg check` again until it reports no errors.
+
+`--fix-all` also applies the fixes that change behaviour or permissions
+(pre-approving commands in `allowed-tools`, escaping `\$5`): tell the user
+what they do before using it. `skillsdbg check <skill>` limits the check to
+one skill, `--format json` gives every finding with its edits, and
+`skillsdbg check --explain <code>` explains a code.
+
+Only fix the skills the user asked about. Personal skills in ~/.claude/skills
+belong to the user: report their problems, don't edit them unless asked.
 
 The findings that matter most at runtime:
 
@@ -71,5 +91,12 @@ text. Use it to explain to the user how the agent processes their skill.
 `skillsdbg new <name>` creates `.claude/skills/<name>/SKILL.md` that passes
 `check`. Then edit the description: it is the only text the agent sees before
 the skill runs.
+
+## As an MCP server
+
+`skillsdbg mcp` serves the same as tools, all returning JSON:
+`skillsdbg_overview`, `skillsdbg_check`, `skillsdbg_fix`, `skillsdbg_render`,
+`skillsdbg_exec` (runs the commands: ask first) and `skillsdbg_explain`. `skillsdbg setup` installs this skill into the project
+and prints the commands that register the server with Claude Code and Codex.
 
 Always show the user the command you ran and the relevant lines of output.

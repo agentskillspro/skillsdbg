@@ -23,6 +23,8 @@ pub struct RunOptions {
 
 /// A skill loaded from disk.
 pub struct Loaded {
+    /// The SKILL.md file.
+    pub file: PathBuf,
     /// Its folder, absolute.
     pub dir: PathBuf,
     pub skill: Skill,
@@ -62,6 +64,7 @@ impl Loaded {
         let cwd = std::env::current_dir().unwrap_or_default();
         let display = discover::display_path(&file, &cwd, discover::home_dir().as_deref());
         Ok(Self {
+            file,
             dir,
             skill,
             source,

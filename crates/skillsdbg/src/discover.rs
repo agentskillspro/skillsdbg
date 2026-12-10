@@ -42,6 +42,9 @@ pub enum Source {
     Project,
     /// `.claude/skills` in a subdirectory: loaded once the agent works there.
     Nested,
+    /// `.agents/skills` (here, in a parent, or in your home): loaded by Codex
+    /// and other Agent Skills agents, not by Claude Code.
+    Agents,
     /// A plugin's `skills/` folder: loaded as `/plugin:name` when enabled.
     Plugin,
     /// Anywhere else: not loaded by Claude Code.
@@ -54,6 +57,7 @@ impl Source {
             Source::Personal => "personal",
             Source::Project => "project",
             Source::Nested => "nested",
+            Source::Agents => "agents",
             Source::Plugin => "plugin",
             Source::Other => "unloaded",
         }
@@ -136,6 +140,12 @@ pub fn installed(cwd: &Path, home: Option<&Path>) -> (Vec<Found>, Vec<String>) {
         if skills.is_dir() && Some(dir) != home {
             for p in direct_skills(&skills) {
                 add(p, Source::Project, &mut out);
+            }
+        }
+        let agents = dir.join(".agents/skills");
+        if agents.is_dir() && Some(dir) != home {
+            for p in direct_skills(&agents) {
+                add(p, Source::Agents, &mut out);
             }
         }
         if Some(dir) == stop.as_deref() || stop.is_none() {

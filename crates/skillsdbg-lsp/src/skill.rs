@@ -1223,18 +1223,9 @@ pub fn symbols(skill: &Skill) -> Vec<DocumentSymbol> {
 
 /// Fixes that change what the skill does rather than repair it: offered,
 /// but never applied by "auto fix".
-/// Fixes that only repair (a typo'd path, invalid YAML, a wrong type) are
-/// safe to apply automatically. Everything else changes what the skill does
-/// or allows (pre-approving a command, renaming the skill, escaping a `$0`
-/// that may be intentional), so it's offered but never preferred.
-const SAFE_REPAIRS: &[&str] = &[
-    "broken-link",
-    "missing-file",
-    "unquoted-brackets",
-    "wrong-type",
-    "unknown-tool",
-    "command-relative-path",
-];
+/// Only pure repairs are preferred (safe to auto-apply); see
+/// [`check::SAFE_FIXES`].
+use skillsdbg_core::check::SAFE_FIXES as SAFE_REPAIRS;
 
 /// LSP edits for a core fix (same span convention: 0-based lines, UTF-16
 /// columns).

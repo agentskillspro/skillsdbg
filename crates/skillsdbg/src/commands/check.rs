@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use skillsdbg_core::{Diagnostic, Severity};
 
 use crate::discover::{self, Source};
+use crate::fixes;
 use crate::skills::{self, Loaded};
 use crate::ui::{self, BLUE, BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW};
 
@@ -24,12 +25,30 @@ struct Report<'a> {
     path: &'a str,
     name: &'a str,
     diagnostics: &'a [Diagnostic],
+    #[serde(skip_serializing_if = "<[fixes::Applied]>::is_empty")]
+    fixed: &'a [fixes::Applied],
 }
 
-pub fn run(target: Option<String>, format: Format, strict: bool, quiet: bool) -> Result<bool> {
+/// How `--fix` should behave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixMode {
+    None,
+    /// Pure repairs only.
+    Safe,
+    /// Every fix, including ones that change behaviour or permissions.
+    All,
+}
+
+/// Skills that couldn't be loaded: (path, why).
+pub type Unreadable = Vec<(String, String)>;
+/// Fixes applied, by skill display path.
+pub type FixedBySkill = Vec<(String, Vec<fixes::Applied>)>;
+
+/// The skills `check` looks at for `target`, and the ones it couldn't read.
+pub fn collect(target: Option<&str>) -> Result<(Vec<Loaded>, Unreadable)> {
     // Files that couldn't be loaded are failures too, not silently skipped.
     let mut unreadable: Vec<(String, String)> = Vec::new();
-    let loaded: Vec<Loaded> = match target.as_deref() {
+    let loaded: Vec<Loaded> = match target {
         // A directory: every skill under it. A file or a name: that skill.
         Some(t) if Path::new(t).is_dir() && !Path::new(t).join("SKILL.md").is_file() => {
             let (files, errors) = discover::skill_files(&PathBuf::from(t))?;
@@ -53,6 +72,42 @@ pub fn run(target: Option<String>, format: Format, strict: bool, quiet: bool) ->
             )
         }
     };
+    Ok((loaded, unreadable))
+}
+
+/// Apply fixes to each skill, then load them again. Returns the applied
+/// fixes by skill display path.
+pub fn fix_all(loaded: Vec<Loaded>, mode: FixMode) -> Result<(Vec<Loaded>, FixedBySkill)> {
+    let mut applied = Vec::new();
+    let mut out = Vec::new();
+    for l in loaded {
+        if mode == FixMode::None {
+            out.push(l);
+            continue;
+        }
+        let done = fixes::apply(&l.file, &l.dir, mode == FixMode::All)?;
+        let reloaded = if done.is_empty() {
+            l
+        } else {
+            Loaded::read(l.file.clone(), l.source)?
+        };
+        if !done.is_empty() {
+            applied.push((reloaded.display.clone(), done));
+        }
+        out.push(reloaded);
+    }
+    Ok((out, applied))
+}
+
+pub fn run(
+    target: Option<String>,
+    format: Format,
+    strict: bool,
+    quiet: bool,
+    fix: FixMode,
+) -> Result<bool> {
+    let (loaded, unreadable) = collect(target.as_deref())?;
+    let (loaded, fixed) = fix_all(loaded, fix)?;
 
     let results: Vec<(&Loaded, Vec<Diagnostic>)> = loaded
         .iter()
@@ -86,6 +141,11 @@ pub fn run(target: Option<String>, format: Format, strict: bool, quiet: bool) ->
                     path: &l.display,
                     name: &l.name,
                     diagnostics: d,
+                    fixed: fixed
+                        .iter()
+                        .find(|(p, _)| *p == l.display)
+                        .map(|(_, a)| a.as_slice())
+                        .unwrap_or(&[]),
                 })
                 .collect();
             println!("{}", serde_json::to_string_pretty(&reports)?);
@@ -122,6 +182,17 @@ pub fn run(target: Option<String>, format: Format, strict: bool, quiet: bool) ->
             summary(&results, errors, warnings);
         }
         Format::Text => {
+            for (path, done) in &fixed {
+                for a in done {
+                    println!(
+                        "{GREEN}{BOLD}fixed[{}]{RESET}{BOLD}: {}{RESET} {DIM}({path}:{}){RESET}",
+                        a.code, a.title, a.line
+                    );
+                }
+            }
+            if !fixed.is_empty() {
+                println!();
+            }
             for (path, why) in &unreadable {
                 println!("{RED}{BOLD}error[unreadable]{RESET}{BOLD}: {why}{RESET}\n {CYAN}-->{RESET} {path}\n");
             }

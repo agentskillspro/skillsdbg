@@ -137,12 +137,26 @@ pub const CHECKS: &[(&str, Severity, &str)] = &[
     ("link-outside-skill", Severity::Warning, "A link that leaves the skill folder; it breaks once the skill is installed elsewhere."),
     ("missing-file", Severity::Error, "`${CLAUDE_SKILL_DIR}/…` names a file that doesn't exist."),
     ("command-relative-path", Severity::Error, "An injected command runs a skill file by relative path, but commands run in the user's project, not the skill folder."),
+    ("allowed-tool-relative-path", Severity::Warning, "An `allowed-tools` Bash rule names a skill file by relative path; it only matches that path in the user's project, so the skill's script isn't pre-approved. Write the rule with `${CLAUDE_SKILL_DIR}/`."),
     ("command-argument", Severity::Warning, "User input is pasted into shell source: quoting doesn't stop `$(…)` or a stray quote from running code."),
     ("command-not-preapproved", Severity::Warning, "An injected command not allowed by `allowed-tools` or the read-only set: injected commands never prompt, so outside auto mode the agent aborts the skill unless your settings allow it."),
     ("command-can-abort", Severity::Info, "An injected command with no fallback: if it fails (e.g. `git` outside a repository), the agent aborts the whole skill."),
     ("orphan-file", Severity::Info, "A file in the skill folder SKILL.md never leads to, so the agent won't know it exists."),
     ("script-not-executable", Severity::Warning, "A script run directly that has a `#!` line but isn't executable."),
     ("large-reference", Severity::Info, "A linked file over ~10k tokens; the agent reads all of it when it opens it."),
+];
+
+/// Codes whose fix only repairs (a mistyped path, YAML quoting or a value's
+/// type, a tool-name typo, a skill file run by relative path). Safe to apply
+/// without asking. Every other fix changes what the skill does or is allowed
+/// to do, so a person (or an agent acting for one) should decide.
+pub const SAFE_FIXES: &[&str] = &[
+    "broken-link",
+    "missing-file",
+    "unquoted-brackets",
+    "wrong-type",
+    "unknown-tool",
+    "command-relative-path",
 ];
 
 /// One-line description of a check.
@@ -968,6 +982,41 @@ fn files(skill: &Skill, dir: &Path, out: &mut Vec<Diagnostic>) {
         }
     }
 
+    // allowed-tools rules naming a skill file by relative path: rules match
+    // the command as run, and the skill's copy is run as
+    // ${CLAUDE_SKILL_DIR}/…, which the agent also expands in these rules.
+    let fm = &skill.frontmatter;
+    for rule in fm.list("allowed-tools") {
+        let Some(pattern) = rule
+            .trim()
+            .strip_prefix("Bash(")
+            .and_then(|p| p.strip_suffix(')'))
+        else {
+            continue;
+        };
+        let word = pattern.split_whitespace().next().unwrap_or("");
+        let w = word.trim_start_matches("./");
+        if w.is_empty()
+            || w.starts_with(['$', '/', '-', '~', '"', '\''])
+            || !(w.contains('/') || w.contains('.'))
+            || !dir.join(w).is_file()
+        {
+            continue;
+        }
+        let span = find_on_lines(skill, fm.span_of("allowed-tools"), word)
+            .unwrap_or_else(|| fm.span_of("allowed-tools"));
+        out.push(
+            Diagnostic::new(
+                "allowed-tool-relative-path",
+                Severity::Warning,
+                span,
+                format!("`{rule}` only matches a `{word}` run from the user's project, not the skill's own script, so running it still asks for permission"),
+            )
+            .help(format!("Use Bash(${{CLAUDE_SKILL_DIR}}/{w} …) and run the script as ${{CLAUDE_SKILL_DIR}}/{w}"))
+            .fix(replace(format!("Use `${{CLAUDE_SKILL_DIR}}/{w}`"), span, format!("${{CLAUDE_SKILL_DIR}}/{w}"))),
+        );
+    }
+
     // Orphans and scripts.
     let reached = reachable(skill, dir, &all);
     for rel in &all {
@@ -1595,6 +1644,27 @@ mod tests {
         assert!(
             render::files(&dir).is_empty(),
             "nothing outside, no devices, no fifo"
+        );
+    }
+
+    #[test]
+    fn allowed_tools_rule_with_a_relative_script_path() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("a");
+        fs::create_dir_all(dir.join("scripts")).unwrap();
+        fs::write(dir.join("scripts/go.py"), "print()\n").unwrap();
+        let src = "---\nname: a\ndescription: d\nallowed-tools: Bash(./scripts/go.py *) Bash(git log *)\n---\nRun `python3 ${CLAUDE_SKILL_DIR}/scripts/go.py`.\n";
+        assert_eq!(codes(src, Some(&dir)), vec!["allowed-tool-relative-path"]);
+        assert!(
+            fixed(src, Some(&dir), "allowed-tool-relative-path").contains(
+                "allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/go.py *) Bash(git log *)\n"
+            )
+        );
+        let ok = "---\nname: a\ndescription: d\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/go.py *) Bash(scripts/none.sh)\n---\nRun `python3 ${CLAUDE_SKILL_DIR}/scripts/go.py`.\n";
+        assert!(
+            codes(ok, Some(&dir)).is_empty(),
+            "{:?}",
+            codes(ok, Some(&dir))
         );
     }
 

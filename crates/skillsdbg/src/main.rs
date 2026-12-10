@@ -11,6 +11,8 @@ mod api;
 mod auth;
 mod commands;
 mod discover;
+mod fixes;
+mod mcp;
 mod prompt;
 mod skills;
 mod ui;
@@ -26,12 +28,14 @@ See what the agent sees
   run       Send the rendered skill to a model (your own API key) and read the answer
 
 Fix and keep it fixed
-  check     Every problem with the line and the fix; --format github for CI
+  check     Every problem with the line and the fix; --fix applies the safe ones; --format github for CI
   new       Create a skill that passes check from the first minute
 
-In your editor
+In your editor and your agent
   lsp       Language server: diagnostics, hover, completion, go-to-file for SKILL.md
   dap       Debug adapter: breakpoints on a skill's phases and commands
+  mcp       The same checks, previews and fixes as tools for Claude Code, Codex and other agents
+  setup     Install skillsdbg's skill for agents and show the MCP setup
 
 Optional AgentSkillsPro account
   share     Upload a run and get a link to send a teammate
@@ -176,6 +180,14 @@ enum Commands {
         /// Explain a finding code, e.g. `skillsdbg check --explain broken-link`
         #[arg(long, value_name = "CODE")]
         explain: Option<String>,
+        /// Apply the safe fixes (typo'd paths, YAML quoting and types, tool
+        /// typos, relative script paths), then report what's left
+        #[arg(long)]
+        fix: bool,
+        /// Apply every fix, including ones that change behaviour or permissions
+        /// (pre-approving commands, escaping `$5`, renaming)
+        #[arg(long, conflicts_with = "fix")]
+        fix_all: bool,
     },
 
     /// Create a skill that passes check from the first minute
@@ -198,6 +210,22 @@ enum Commands {
 
     /// Start the debug adapter (stdio)
     Dap,
+
+    /// Serve skillsdbg's tools to an agent over MCP (stdio)
+    #[command(
+        after_help = "Register it with your agent:\n  claude mcp add skillsdbg -- skillsdbg mcp\n  codex mcp add skillsdbg -- skillsdbg mcp"
+    )]
+    Mcp,
+
+    /// Set skillsdbg up for coding agents: install its skill, show the MCP setup
+    Setup {
+        /// Install the skill in ~/.claude/skills instead of this project
+        #[arg(long)]
+        personal: bool,
+        /// Print what would happen and change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
 
     /// Upload a run and get a link to share (needs a free account)
     Share {
@@ -282,7 +310,16 @@ async fn main() -> ExitCode {
             strict,
             quiet,
             explain: None,
-        } => commands::check::run(target, format, strict, quiet),
+            fix,
+            fix_all,
+        } => {
+            let mode = match (fix, fix_all) {
+                (_, true) => commands::check::FixMode::All,
+                (true, _) => commands::check::FixMode::Safe,
+                _ => commands::check::FixMode::None,
+            };
+            commands::check::run(target, format, strict, quiet, mode)
+        }
         Commands::New {
             name,
             personal,
@@ -299,6 +336,8 @@ async fn main() -> ExitCode {
             skillsdbg_dap::run_server().await;
             std::process::exit(0)
         }
+        Commands::Mcp => mcp::serve().map(|_| true),
+        Commands::Setup { personal, dry_run } => commands::setup::run(personal, dry_run),
         Commands::Share {
             skill,
             yes,
