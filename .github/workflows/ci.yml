@@ -176,6 +176,33 @@ jobs:
           retention-days: 7
 
   # One required check for branch protection (and the gate release.yml waits on).
+  github-action:
+    name: GitHub Action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The demo's skills are broken on purpose: the action must fail on them.
+      - id: demo
+        uses: ./
+        continue-on-error: true
+        with:
+          version: source
+          working-directory: examples/demo
+      - name: The broken demo failed the check
+        env:
+          OUTCOME: ${{ steps.demo.outcome }}
+        run: test "$OUTCOME" = failure
+      - name: A clean skill passes, warnings included
+        uses: ./
+        with:
+          version: source
+          target: skill/skillsdbg
+          strict: "true"
+
   ci-success:
     name: CI Success
     needs:
@@ -189,6 +216,7 @@ jobs:
       - audit
       - npm-wrapper
       - install-script
+      - github-action
       - vscode-extension
     runs-on: ubuntu-latest
     if: always()

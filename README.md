@@ -174,13 +174,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: npx -y @agentskillspro/skillsdbg check --format github
+      - uses: agentskillspro/skillsdbg@v0
 ```
 
 ![A rendering of how GitHub shows the annotations from skillsdbg check --format github (drawn from the real output, not a screenshot of github.com): an error on the broken link and on the relative script path, a warning on the unquoted argument-hint](.github/assets/ci.png)
 
-Errors fail the job and show up on the pull request's lines. Add `--strict`
-to fail on warnings too.
+Errors fail the job and show up on the pull request's lines, and the full
+report goes to the job summary. Inputs: `strict: true` fails on warnings too,
+`target` checks one skill or folder, `working-directory` sets the project
+root, and `version` pins a release (or `source` builds from the action's
+checkout). Until the first release is tagged, use `@main`. On any other CI,
+run `npx -y @agentskillspro/skillsdbg check --format github` (add `--strict`
+for warnings).
 
 ### "Send a teammate exactly what I saw"
 

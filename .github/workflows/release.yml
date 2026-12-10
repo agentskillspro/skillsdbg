@@ -22,7 +22,9 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Full versions only: the floating major tag (v0) the GitHub Action is
+    # pinned by is moved by this workflow and must not start another release.
+    tags: ['v*.*.*']
 
 env:
   CARGO_TERM_COLOR: always
@@ -330,6 +332,14 @@ jobs:
             artifacts/*
             install.sh
           prerelease: ${{ needs.preflight.outputs.prerelease == 'true' }}
+      - name: Point the major tag (v0) at this release, for the GitHub Action
+        if: needs.preflight.outputs.prerelease != 'true'
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          major="v${VERSION%%.*}"
+          git tag -f "$major" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$major"
 
   crates-io:
     name: Publish crates

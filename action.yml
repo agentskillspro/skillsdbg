@@ -1,0 +1,92 @@
+name: skillsdbg
+description: Stop broken Agent Skills reaching main. Annotates the PR with every SKILL.md problem that makes a skill fail at runtime, with the fix.
+author: AgentSkillsPro
+branding:
+  icon: terminal
+  color: purple
+
+inputs:
+  target:
+    description: >
+      What to check: a skill name, a skill folder, a SKILL.md, or a directory
+      of skills. Empty checks every skill in the project (.claude/skills,
+      .agents/skills, nested skill folders and plugins).
+    default: ""
+  strict:
+    description: Fail on warnings too, not only on errors.
+    default: "false"
+  working-directory:
+    description: Directory to run in (the project root the skills belong to).
+    default: "."
+  version:
+    description: >
+      skillsdbg version: "latest", a release such as 0.1.0, or "source" to
+      build this checkout of the action with cargo. "latest" falls back to
+      building from source when no release exists yet.
+    default: latest
+
+runs:
+  using: composite
+  steps:
+    - name: Install skillsdbg
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        bin_dir="${RUNNER_TEMP:-/tmp}/skillsdbg-bin"
+        from_source() {
+          cargo build --release --locked --manifest-path "$GITHUB_ACTION_PATH/Cargo.toml" -p skillsdbg
+          echo "SKILLSDBG_CMD=$GITHUB_ACTION_PATH/target/release/skillsdbg" >> "$GITHUB_ENV"
+        }
+        if [ "$VERSION" = "source" ]; then
+          from_source
+        elif [ "$RUNNER_OS" = "Windows" ]; then
+          pkg="@agentskillspro/skillsdbg"
+          [ "$VERSION" = "latest" ] || pkg="$pkg@$VERSION"
+          if npm view "$pkg" version >/dev/null 2>&1; then
+            echo "SKILLSDBG_CMD=npx -y $pkg" >> "$GITHUB_ENV"
+          elif [ "$VERSION" = "latest" ]; then
+            echo "::notice::No skillsdbg release on npm yet; building from source"
+            from_source
+          else
+            echo "::error::skillsdbg $VERSION isn't on npm"; exit 1
+          fi
+        else
+          [ "$VERSION" = "latest" ] || export SKILLSDBG_VERSION="$VERSION"
+          if SKILLSDBG_INSTALL_DIR="$bin_dir" sh "$GITHUB_ACTION_PATH/install.sh"; then
+            echo "SKILLSDBG_CMD=$bin_dir/skillsdbg" >> "$GITHUB_ENV"
+          elif [ "$VERSION" = "latest" ]; then
+            echo "::notice::No skillsdbg release to download yet; building from source"
+            from_source
+          else
+            echo "::error::couldn't install skillsdbg $VERSION"; exit 1
+          fi
+        fi
+
+    - name: Check skills
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        TARGET: ${{ inputs.target }}
+        STRICT: ${{ inputs.strict }}
+        NO_COLOR: "1"
+        COLUMNS: "120"
+      run: |
+        args=(check)
+        [ -z "$TARGET" ] || args+=("$TARGET")
+        [ "$STRICT" != "true" ] || args+=(--strict)
+        status=0
+        # SKILLSDBG_CMD may be "npx -y <pkg>", so it is split into words on purpose.
+        # shellcheck disable=SC2086
+        $SKILLSDBG_CMD "${args[@]}" --format github || status=$?
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "### skillsdbg"
+            echo
+            echo '```text'
+            # shellcheck disable=SC2086
+            $SKILLSDBG_CMD "${args[@]}" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$status"
