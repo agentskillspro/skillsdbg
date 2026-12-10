@@ -30,7 +30,7 @@ env:
   CARGO_TERM_COLOR: always
   # npm >= 11.5.1 is required for trusted publishing (OIDC). Node 22 ships npm 10.
   NPM_VERSION: 11.6.2
-  VSCE_VERSION: 3.9.2
+  VSCE_VERSION: 4.1.1
   OVSX_VERSION: 1.4.0
 
 permissions:
