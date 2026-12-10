@@ -22,9 +22,69 @@ to render it locally, and shows you:
 - what the model reads, with every filled-in value highlighted;
 - the command that fails on someone else's machine and aborts the skill;
 - what each skill costs in context, before it runs and when it runs;
-- every problem with its line and the exact fix.
+- every problem with its line and the exact fix;
+- and, new: the same in your editor, as you type, with a debugger.
 
 ![skillsdbg listing five project skills: two broken (a link to a runbook that doesn't exist, a command that runs a script by relative path), two with warnings (an argument pasted into a shell command, a $5 in prose), one clean, with the tokens each costs at startup and when it runs](.github/assets/overview.png)
+
+## New: edit skills like a program
+
+A skill takes arguments, runs shell commands, reads files and branches on
+what it finds. That's a program, so skillsdbg gives it what programs get:
+a language server and a debugger. Install the VS Code extension
+(`agentskillspro.skillsdbg`), or point any editor at `skillsdbg lsp` and
+`skillsdbg dap`.
+
+![Animation in VS Code: deploy/SKILL.md opens and squiggles appear under the broken runbook link, the unquoted argument-hint and the script path; the preview beside it shows what the agent receives for /deploy prod eu-west-1; Ctrl+. applies "Change link to references/runbook.md", the squiggle goes, and on save the preview updates and the issue count drops from 5 to 3](.github/assets/editor.gif)
+
+**Problems as you type, fixed in one click.** Every finding from
+`skillsdbg check` shows up as you write: the broken link, the command that
+aborts outside a git repository, the `$5` that becomes an argument. Most come
+with a quick fix (correct the path, quote the value, use
+`${CLAUDE_SKILL_DIR}/`, pre-approve the command), and only pure repairs are
+marked safe to apply automatically.
+
+![VS Code with deploy/SKILL.md open: a red squiggle under references/runbok.md and its hover saying it doesn't exist so the agent can't open it, "Did you mean references/runbook.md?" (VS Code's own link check appears below it), and the Problems panel listing skillsdbg's broken-link, unquoted-brackets, script-not-executable and orphan-file findings with their help lines](.github/assets/editor-diagnostics.png)
+
+**Know what every line becomes.** Hover a placeholder to see its value for
+the arguments you'd pass, a command to see whether the permission check
+lets it run (and why not), a link to see whether the file exists and what it
+costs, the description to see the one line the agent reads before choosing
+the skill.
+
+![Hover on !`git branch --show-current` in VS Code: the command-can-abort finding with the `2>/dev/null || echo "(unavailable)"` fix, what an injected command does, "Permission check: allowed (by allowed-tools, your settings or the read-only commands)", and when a failure aborts the whole skill](.github/assets/editor-hover.png)
+
+**Complete instead of guess.** Frontmatter fields and their values, tool
+names (including the exact `Bash(…)` entry your commands need),
+`$ARGUMENTS`, named arguments, `${CLAUDE_…}` variables, and file paths
+inside the skill folder. Go-to-definition opens the linked file.
+
+![Completion at allowed-tools in VS Code: the first suggestion is Bash(kubectl get *), labelled "pre-approves `kubectl get pods -n $0`", the command the skill injects further down, followed by the built-in tool names](.github/assets/editor-completion.png)
+
+**See what the model gets, live.** Open the preview beside the skill, type
+the arguments, and watch the rendered text update on every save, with an
+abort banner when a command would stop the skill.
+
+![VS Code split view: deploy/SKILL.md on the left, and on the right "deploy · what the agent receives (commands run)" for prod eu-west-1: "# Deploy to prod", "Region: eu-west-1", "Current branch: main" and the script path expanded to the skill folder; the status bar reads 62 tokens · 5 issues](.github/assets/editor-preview.png)
+
+**Set a breakpoint on a command.** Press F5 on a SKILL.md: the run stops
+before the `` !`command` `` on your breakpoint line, with the arguments,
+every placeholder, the command after substitution, its permission verdict
+and the results so far in the Variables view. Step to the next phase or
+command, or stop (which kills the running command).
+
+![Debugging /release-notes v1.0 in VS Code: stopped at a breakpoint on line 12, !`git log --oneline $0..HEAD`; the Variables view shows $ARGUMENTS and $0 = "v1.0", and the Command scope: about to run "git log --oneline v1.0..HEAD", as written with $0, cwd, permission allowed, will run with a 120 s timeout; the Debug Console shows the listing line, the arguments and the body substitutions](.github/assets/editor-debug.png)
+
+**Any editor.** The extension starts `skillsdbg lsp` and `skillsdbg dap`
+for you. Elsewhere, for example Neovim:
+
+```lua
+vim.lsp.config('skillsdbg', { cmd = { 'skillsdbg', 'lsp' }, filetypes = { 'markdown' } })
+vim.lsp.enable('skillsdbg')
+```
+
+Helix, Zed and debugger setup: [docs/lsp-dap.md](docs/lsp-dap.md) and
+[the editor guide](https://skillsdbg.agentskillspro.com/docs/editor/).
 
 ## Install
 
@@ -83,8 +143,11 @@ breakpoint: run it, skip it, or stop.
 
 ![skillsdbg check printing compiler-style findings for the deploy skill: a broken link with a caret under the path and "did you mean references/runbook.md", an unquoted argument-hint, and a script that isn't executable](.github/assets/check.png)
 
-Every finding has a code, the line, and usually the exact change. The ones
-that bite at runtime:
+Every finding has a code, the line, and usually the exact change.
+`skillsdbg check --fix` applies the safe ones (paths, YAML quoting, tool-name
+typos, script paths) and lists what's left; `--fix-all` also applies the ones
+that change behaviour, like pre-approving a command. The findings that bite
+at runtime:
 
 | You wrote | What happens | Code |
 |---|---|---|
@@ -118,22 +181,6 @@ jobs:
 
 Errors fail the job and show up on the pull request's lines. Add `--strict`
 to fail on warnings too.
-
-### "I want to see problems while I write the skill"
-
-Install the VS Code extension (`agentskillspro.skillsdbg`), or point any
-editor's LSP client at `skillsdbg lsp`. You get:
-
-- the same findings as you type, with quick fixes (correct the link, quote
-  the value, prefix `${CLAUDE_SKILL_DIR}/`, pre-approve the command);
-- hover on any field, placeholder or command to see what it becomes;
-- completion for fields, tool names, `$ARGUMENTS`/`${CLAUDE_…}` and file paths;
-- go to the linked file;
-- a live "what the model reads" preview beside the editor;
-- breakpoints on a skill's commands, with arguments and command output in
-  the Variables view (`skillsdbg dap`).
-
-Neovim, Helix and other editors: [editor setup](https://skillsdbg.agentskillspro.com/docs/editor/).
 
 ### "Send a teammate exactly what I saw"
 
@@ -173,10 +220,29 @@ Creates `.claude/skills/triage-bug/SKILL.md` that passes `check`, with
 examples of commands and linked files in a comment. Add `--personal` for
 `~/.claude/skills`.
 
-### "Let Claude debug its own skills"
+### "Let my agent find and fix its own skills"
 
-Copy [`skill/skillsdbg`](skill/skillsdbg/SKILL.md) into `.claude/skills/`.
-Claude then uses skillsdbg when you ask it to check, preview or fix a skill.
+    npx @agentskillspro/skillsdbg setup
+
+Installs the skillsdbg skill into `.claude/skills` (Claude Code) and
+`.agents/skills` (Codex and other agents), so when you ask your agent to
+check, preview or fix a skill, it reaches for skillsdbg on its own. Add
+`--personal` to install it for every project.
+
+For agents that prefer tools to a shell, `skillsdbg mcp` is an MCP server
+with the same checks, previews and fixes, all returning JSON:
+
+    claude mcp add skillsdbg -- skillsdbg mcp
+    codex mcp add skillsdbg -- skillsdbg mcp
+
+Every command an agent needs also speaks JSON: `skillsdbg --json`,
+`check --format json`, `show --json`.
+
+We test this with real agents on the demo skills
+([`scripts/agent-test.sh`](scripts/agent-test.sh)). Given only "these skills
+fail, fix them", with skillsdbg installed by `setup` and never mentioned,
+Codex found the skill and fixed every error and warning. Over MCP, Codex and
+Claude Code fixed every error.
 
 ## How the agent runs a skill
 
