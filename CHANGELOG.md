@@ -13,6 +13,7 @@ Tracking changes since 0.1.0.
 - **promptdbg is now skillsdbg**, an AgentSkillsPro tool focused on Agent Skills (SKILL.md). The crates are renamed `skillsdbg-*`, the binary is `skillsdbg`, the npm package is `@agentskillspro/skillsdbg`, and the VS Code extension is `agentskillspro.skillsdbg`. Environment variables and the config file move from `PROMPTDBG_*`/`promptdbg.toml` to `SKILLSDBG_*`/`skillsdbg.toml`.
 - The prompt-template commands move under `skillsdbg prompt …` (`render`, `debug`, `analyze`, `coverage`, `gen-contexts`, `mutate`, `bench`, `test`, `breakpoints`, `fix`). `skillsdbg config` stays at the top level. `analyze-skill`, `validate-skill`, `run-skill` and `debug-skill` are replaced by `check`, `show`, `run` and `step`.
 - The default Anthropic model is `claude-opus-5-5`.
+- Removed the old skill executor (`skillsdbg_runtime::SkillExecutor`) and the template crate's `skill`/`skill_directory` modules; `skillsdbg-core` replaces them (the old executor inlined linked files, which the agent doesn't do).
 
 ### Added
 

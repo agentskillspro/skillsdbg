@@ -8,8 +8,6 @@
 //! - Claude Code skill files (SKILL.md with YAML frontmatter)
 
 pub mod contextgen;
-pub mod skill;
-pub mod skill_directory;
 
 pub use contextgen::generate_contexts;
 

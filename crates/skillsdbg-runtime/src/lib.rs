@@ -21,7 +21,6 @@ pub mod diff;
 pub mod lint;
 pub mod mutate;
 pub mod provider;
-pub mod skill_executor;
 pub mod telemetry;
 
 pub use cache::{
@@ -39,10 +38,6 @@ pub use mutate::{
     MutationOperator, MutationReport, OperatorStats,
 };
 pub use provider::ProviderClient;
-pub use skill_executor::{
-    execute_skill, CommandBreakpoint, CommandOutput, LoadedReference, SkillExecutionConfig,
-    SkillExecutionResult, SkillExecutor, SkillStepKind, SkillTrace, SkillTraceStep,
-};
 pub use telemetry::{
     global_metrics, BreakpointMetrics, LintMetrics, MetricsCollector, MetricsSummary,
     ProviderMetrics, ProviderStats, TemplateMetrics,
