@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a bug or unexpected behaviour in PromptDbg.
+description: Report a bug or unexpected behaviour in skillsdbg.
 title: "[bug] "
 labels: ["bug", "triage"]
 body:
@@ -9,16 +9,16 @@ body:
         Thanks for taking the time to file a bug report. Please fill in as much detail as you can — incomplete reports usually round-trip a couple of times before they can be acted on.
 
         Before filing, please:
-        - Confirm you're on the latest release (`promptdbg --version`).
-        - Search [existing issues](https://github.com/skelf-research/lmdbg/issues?q=is%3Aissue) to avoid duplicates.
-        - For security vulnerabilities, use [private vulnerability reporting](https://github.com/skelf-research/lmdbg/security/advisories/new) instead of this template.
+        - Confirm you're on the latest release (`skillsdbg --version`).
+        - Search [existing issues](https://github.com/agentskillspro/skillsdbg/issues?q=is%3Aissue) to avoid duplicates.
+        - For security vulnerabilities, use [private vulnerability reporting](https://github.com/agentskillspro/skillsdbg/security/advisories/new) instead of this template.
 
   - type: input
     id: version
     attributes:
-      label: PromptDbg version
-      description: Output of `promptdbg --version`.
-      placeholder: "promptdbg 0.1.0"
+      label: skillsdbg version
+      description: Output of `skillsdbg --version`.
+      placeholder: "skillsdbg 0.1.0"
     validations:
       required: true
 
@@ -29,7 +29,8 @@ body:
       description: Where did you hit this?
       multiple: true
       options:
-        - CLI (`promptdbg ...`)
+        - CLI (`skillsdbg ...`)
+        - Rendered output is wrong (`skillsdbg show` / `step` doesn't match what the agent received)
         - VS Code extension
         - Language Server (LSP)
         - Debug Adapter (DAP)
@@ -40,17 +41,29 @@ body:
       required: true
 
   - type: dropdown
-    id: provider
+    id: agent
     attributes:
-      label: Which provider were you using?
+      label: Which agent is the skill for?
+      description: skillsdbg renders a skill the way this agent would receive it.
       options:
-        - OpenAI
-        - Anthropic
-        - Ollama (local)
-        - vLLM / LM Studio / other OpenAI-compatible
-        - Custom HTTP
-        - None (template-only / render mode)
-        - Not applicable
+        - Claude Code
+        - Claude (API / Agent SDK)
+        - Another agent that reads SKILL.md
+        - Not applicable (prompt templates, `skillsdbg prompt ...`)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install skillsdbg?
+      options:
+        - npx / npm (`@agentskillspro/skillsdbg`)
+        - install.sh
+        - cargo install skillsdbg
+        - Release archive
+        - Built from source
+        - VS Code extension only
     validations:
       required: true
 
@@ -82,16 +95,18 @@ body:
     attributes:
       label: Minimal reproduction
       description: |
-        Smallest possible reproduction — ideally a `.prompt.rtpl` snippet plus the exact command you ran. If the bug only triggers on a specific file, attach or paste the file contents.
+        Smallest possible reproduction: ideally a `SKILL.md` (frontmatter included) plus the exact command and arguments you ran. If the skill references other files, include the ones that matter. For prompt templates, paste the `.prompt.rtpl` instead.
       placeholder: |
-        ```rtpl
-        // hello.prompt.rtpl
-        // @rule RULE:GREETING
-        Hello {{ user }}
+        ```markdown
+        ---
+        name: greet
+        description: Greet someone by name
+        ---
+        Say hello to $ARGUMENTS.
         ```
 
         ```bash
-        $ promptdbg debug hello.prompt.rtpl --context '{"user":"world"}'
+        $ skillsdbg show .claude/skills/greet/SKILL.md Ada
         ```
       render: markdown
     validations:
@@ -101,7 +116,7 @@ body:
     id: logs
     attributes:
       label: Logs / error output
-      description: Run with `-v` for verbose logs. Redact any API keys or sensitive prompt content before pasting.
+      description: Run with `-v` for verbose logs, or attach `skillsdbg show <SKILL.md> --json <args>`. Redact API keys, secrets and anything sensitive the skill rendered (especially `--exec` command output) before pasting.
       render: shell
 
   - type: textarea

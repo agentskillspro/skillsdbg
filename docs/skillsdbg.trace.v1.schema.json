@@ -1,0 +1,853 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Trace",
+  "type": "object",
+  "required": [
+    "appended_arguments",
+    "commands",
+    "context",
+    "diagnostics",
+    "format",
+    "invocation",
+    "listing",
+    "output",
+    "replacements",
+    "resources",
+    "skill",
+    "tool"
+  ],
+  "properties": {
+    "aborted": {
+      "description": "Set when the agent aborts the skill (a command failed, or the permission check stopped one): the model never sees `output`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "appended_arguments": {
+      "type": "boolean"
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CommandRun"
+      }
+    },
+    "context": {
+      "$ref": "#/definitions/Context"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Diagnostic"
+      }
+    },
+    "format": {
+      "type": "string"
+    },
+    "invocation": {
+      "$ref": "#/definitions/InvocationInfo"
+    },
+    "listing": {
+      "$ref": "#/definitions/Listing"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ModelRun"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "output": {
+      "$ref": "#/definitions/Output"
+    },
+    "replacements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Replacement"
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Resource"
+      }
+    },
+    "skill": {
+      "$ref": "#/definitions/SkillInfo"
+    },
+    "tool": {
+      "description": "e.g. `skillsdbg 0.1.0`.",
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "CommandForm": {
+      "description": "How a dynamic-context command is written.",
+      "oneOf": [
+        {
+          "description": "`` !`git status` ``",
+          "type": "string",
+          "enum": [
+            "inline"
+          ]
+        },
+        {
+          "description": "A ```` ```! ```` fenced block.",
+          "type": "string",
+          "enum": [
+            "block"
+          ]
+        }
+      ]
+    },
+    "CommandRun": {
+      "description": "One injected command.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "not_run"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "exit",
+            "ms",
+            "status"
+          ],
+          "properties": {
+            "exit": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0.0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ran"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "ms",
+            "status"
+          ],
+          "properties": {
+            "ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0.0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "timed_out"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "error",
+            "status"
+          ],
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "failed"
+              ]
+            }
+          }
+        }
+      ],
+      "required": [
+        "aborts",
+        "command",
+        "form",
+        "line",
+        "output",
+        "output_range",
+        "permission"
+      ],
+      "properties": {
+        "aborts": {
+          "description": "This command is why the agent aborts the skill (it failed, or the permission check stopped it).",
+          "type": "boolean"
+        },
+        "command": {
+          "description": "After substitution: what the shell runs.",
+          "type": "string"
+        },
+        "form": {
+          "$ref": "#/definitions/CommandForm"
+        },
+        "line": {
+          "description": "1-based line in SKILL.md.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "output": {
+          "description": "stdout and stderr together, as the model would read them.",
+          "type": "string"
+        },
+        "output_range": {
+          "description": "Where its output (or the not-run marker) is in the output text, in UTF-16 code units.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0.0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "permission": {
+          "description": "The permission check's answer.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Verdict"
+            }
+          ]
+        },
+        "truncated": {
+          "description": "The output was cut at 1 MiB (absent when false).",
+          "type": "boolean"
+        }
+      }
+    },
+    "Context": {
+      "description": "Where and how the run happened, so a shared trace explains itself.",
+      "type": "object",
+      "required": [
+        "auto_mode",
+        "cwd",
+        "permission_sources",
+        "platform",
+        "shell",
+        "source_sha256",
+        "timeout_secs"
+      ],
+      "properties": {
+        "auto_mode": {
+          "type": "boolean"
+        },
+        "cwd": {
+          "description": "The directory commands ran in (`~/…` when under home).",
+          "type": "string"
+        },
+        "permission_sources": {
+          "description": "Settings files whose permission rules were applied.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "platform": {
+          "description": "`linux`, `macos`, `windows`.",
+          "type": "string"
+        },
+        "shell": {
+          "$ref": "#/definitions/Shell"
+        },
+        "source_sha256": {
+          "description": "SHA-256 of the SKILL.md bytes rendered.",
+          "type": "string"
+        },
+        "timeout_secs": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        }
+      }
+    },
+    "Diagnostic": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "severity",
+        "span"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "file": {
+          "description": "Another file in the skill folder this is about, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Fix"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/Severity"
+        },
+        "span": {
+          "$ref": "#/definitions/Span"
+        }
+      }
+    },
+    "Edit": {
+      "description": "A text edit: replace `span` with `new_text` (an empty span inserts).",
+      "type": "object",
+      "required": [
+        "new_text",
+        "span"
+      ],
+      "properties": {
+        "new_text": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/definitions/Span"
+        }
+      }
+    },
+    "Fix": {
+      "description": "A mechanical fix for a finding.",
+      "type": "object",
+      "required": [
+        "edits",
+        "title"
+      ],
+      "properties": {
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Edit"
+          }
+        },
+        "title": {
+          "description": "What applying it does, e.g. \"Change link to `references/a.md`\".",
+          "type": "string"
+        }
+      }
+    },
+    "InvocationInfo": {
+      "type": "object",
+      "required": [
+        "args",
+        "command",
+        "executed",
+        "positional",
+        "session_id"
+      ],
+      "properties": {
+        "args": {
+          "type": "string"
+        },
+        "command": {
+          "description": "`/name args`.",
+          "type": "string"
+        },
+        "executed": {
+          "description": "Whether the !`commands` really ran.",
+          "type": "boolean"
+        },
+        "positional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "session_id": {
+          "type": "string"
+        }
+      }
+    },
+    "Listing": {
+      "description": "The listing line the agent sees before the skill is loaded.",
+      "type": "object",
+      "required": [
+        "chars",
+        "description_from_body",
+        "hidden",
+        "text",
+        "tokens",
+        "truncated"
+      ],
+      "properties": {
+        "chars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "description_from_body": {
+          "description": "No `description`: Claude Code used the body's first line.",
+          "type": "boolean"
+        },
+        "hidden": {
+          "description": "`disable-model-invocation: true`: the model never sees it.",
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "truncated": {
+          "description": "Cut at the listing limit.",
+          "type": "boolean"
+        }
+      }
+    },
+    "ModelRun": {
+      "description": "A model's answer to the rendered skill (`skillsdbg run`).",
+      "type": "object",
+      "required": [
+        "answer",
+        "model",
+        "ms",
+        "provider"
+      ],
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": "string"
+        }
+      }
+    },
+    "Output": {
+      "type": "object",
+      "required": [
+        "chars",
+        "text",
+        "tokens"
+      ],
+      "properties": {
+        "chars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "text": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
+    "Replacement": {
+      "description": "One placeholder the agent processed.",
+      "type": "object",
+      "oneOf": [
+        {
+          "description": "`$ARGUMENTS`: everything after the /command.",
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "arguments"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`$ARGUMENTS[n]`: the n-th argument (0-based).",
+          "type": "object",
+          "required": [
+            "arg",
+            "kind"
+          ],
+          "properties": {
+            "arg": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "index"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`$n`: shorthand for `$ARGUMENTS[n]`.",
+          "type": "object",
+          "required": [
+            "arg",
+            "kind"
+          ],
+          "properties": {
+            "arg": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "positional"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`$name` / `${name}`, declared in `arguments:`.",
+          "type": "object",
+          "required": [
+            "arg",
+            "kind"
+          ],
+          "properties": {
+            "arg": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "named"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`${CLAUDE_…}`.",
+          "type": "object",
+          "required": [
+            "arg",
+            "kind"
+          ],
+          "properties": {
+            "arg": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "variable"
+              ]
+            }
+          }
+        }
+      ],
+      "required": [
+        "in_command",
+        "line",
+        "received",
+        "text",
+        "value"
+      ],
+      "properties": {
+        "in_command": {
+          "description": "Inside an injected command.",
+          "type": "boolean"
+        },
+        "line": {
+          "description": "1-based line in SKILL.md.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "output_range": {
+          "description": "Where `value` is in the output text, in UTF-16 code units (JavaScript string indexes). Absent for placeholders inside commands.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0.0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "received": {
+          "description": "Got an argument (or is named, which counts even when empty). An indexed placeholder with no argument at its position doesn't, and stays as written.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The placeholder as written.",
+          "type": "string"
+        },
+        "value": {
+          "description": "What it became (the placeholder itself when it stays as written).",
+          "type": "string"
+        }
+      }
+    },
+    "Resource": {
+      "description": "A file in the skill's folder the model can open on demand.",
+      "type": "object",
+      "required": [
+        "bytes",
+        "linked",
+        "path"
+      ],
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "linked": {
+          "description": "Linked or mentioned from SKILL.md, so the model knows it exists.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Relative to the skill folder, with forward slashes.",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "`None` for binary or very large files.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
+    "Severity": {
+      "oneOf": [
+        {
+          "description": "The skill won't run, or part of it won't work.",
+          "type": "string",
+          "enum": [
+            "error"
+          ]
+        },
+        {
+          "description": "It works, but probably not the way you meant.",
+          "type": "string",
+          "enum": [
+            "warning"
+          ]
+        },
+        {
+          "description": "Worth knowing (portability to other agents, tidiness).",
+          "type": "string",
+          "enum": [
+            "info"
+          ]
+        }
+      ]
+    },
+    "Shell": {
+      "description": "The shell that runs a skill's commands.",
+      "type": "string",
+      "enum": [
+        "bash",
+        "power_shell"
+      ]
+    },
+    "SkillInfo": {
+      "type": "object",
+      "required": [
+        "description",
+        "name",
+        "path",
+        "source"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "As shown to the user (relative or `~/…`).",
+          "type": "string"
+        },
+        "source": {
+          "description": "`project`, `personal` or `path`.",
+          "type": "string"
+        }
+      }
+    },
+    "Span": {
+      "description": "A range in the original SKILL.md. Lines are 0-based; columns count UTF-16 code units (what editors and the Language Server Protocol use).",
+      "type": "object",
+      "required": [
+        "col",
+        "end_col",
+        "end_line",
+        "line"
+      ],
+      "properties": {
+        "col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "end_col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "Verdict": {
+      "description": "The permission check's answer for one command.",
+      "oneOf": [
+        {
+          "description": "Every subcommand is allowed.",
+          "type": "object",
+          "required": [
+            "verdict"
+          ],
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "allowed"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`subcommand` matches a deny rule: aborts in every mode.",
+          "type": "object",
+          "required": [
+            "rule",
+            "subcommand",
+            "verdict"
+          ],
+          "properties": {
+            "rule": {
+              "type": "string"
+            },
+            "subcommand": {
+              "type": "string"
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "denied"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`subcommand` matches an ask rule: aborts (injected commands can't ask).",
+          "type": "object",
+          "required": [
+            "rule",
+            "subcommand",
+            "verdict"
+          ],
+          "properties": {
+            "rule": {
+              "type": "string"
+            },
+            "subcommand": {
+              "type": "string"
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "ask"
+              ]
+            }
+          }
+        },
+        {
+          "description": "`subcommand` is neither allowed nor read-only: aborts outside auto mode.",
+          "type": "object",
+          "required": [
+            "subcommand",
+            "verdict"
+          ],
+          "properties": {
+            "subcommand": {
+              "type": "string"
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "not_allowed"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,334 +1,259 @@
-<!-- TODO: drop hero PNG / demo GIF here when assets land. Keep everything below working without it. -->
+# skillsdbg
 
-# PromptDbg
+**See what your Agent Skill sends to the model, rendered the way Claude Code renders it, and fix what breaks it before your users hit it.**
 
-> **The IDE-grade debugger, language server, and static analyzer for LLM prompts.**
-> Breakpoints, structured traces, lint, and test generation for `.prompt.rtpl` files and Claude-style `SKILL.md` directories. Works with OpenAI, Anthropic, Ollama, and any OpenAI-compatible endpoint.
+[![crates.io](https://img.shields.io/crates/v/skillsdbg.svg)](https://crates.io/crates/skillsdbg)
+[![npm](https://img.shields.io/npm/v/@agentskillspro/skillsdbg.svg)](https://www.npmjs.com/package/@agentskillspro/skillsdbg)
+[![CI](https://github.com/agentskillspro/skillsdbg/actions/workflows/ci.yml/badge.svg)](https://github.com/agentskillspro/skillsdbg/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-[![CI](https://github.com/skelf-research/lmdbg/actions/workflows/ci.yml/badge.svg)](https://github.com/skelf-research/lmdbg/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/promptdbg.svg?logo=rust)](https://crates.io/crates/promptdbg)
-[![npm](https://img.shields.io/npm/v/promptdbg.svg?logo=npm)](https://www.npmjs.com/package/promptdbg)
-[![docs.rs](https://img.shields.io/docsrs/prompt_ir?logo=docs.rs&label=docs.rs)](https://docs.rs/prompt_ir)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![GitHub Discussions](https://img.shields.io/github/discussions/skelf-research/lmdbg)](https://github.com/skelf-research/lmdbg/discussions)
-[![GitHub stars](https://img.shields.io/github/stars/skelf-research/lmdbg?style=social)](https://github.com/skelf-research/lmdbg/stargazers)
+Run it in any project. No account, nothing to configure (`npx` downloads it the first time):
 
-**[Quick start ↓](#quick-start) · [Documentation →](https://promptdbg.dev) · [VS Code extension →](editors/vscode/) · [Compare ↓](#promptdbg-vs-alternatives)**
+    npx @agentskillspro/skillsdbg
+
+![Animation: running skillsdbg in a project lists five skills and their problems, skillsdbg show deploy prod shows the text the model reads with $1 left as written and an unlinked runbook, and skillsdbg check deploy points a caret at the broken link with "did you mean references/runbook.md"](.github/assets/quickstart.gif)
+
+A skill is a SKILL.md file the agent turns into text for the model: it fills
+in `$ARGUMENTS` and `$0`, runs the `` !`commands` ``, and hands over the
+result. You never see that text, so you can't see when it's wrong.
+skillsdbg follows [Claude Code's documented rules](https://code.claude.com/docs/en/skills)
+to render it locally, and shows you:
+
+- what the model reads, with every filled-in value highlighted;
+- the command that fails on someone else's machine and aborts the skill;
+- what each skill costs in context, before it runs and when it runs;
+- every problem with its line and the exact fix.
+
+![skillsdbg listing five project skills: two broken (a link to a runbook that doesn't exist, a command that runs a script by relative path), two with warnings (an argument pasted into a shell command, a $5 in prose), one clean, with the tokens each costs at startup and when it runs](.github/assets/overview.png)
+
+## Install
+
+    npx @agentskillspro/skillsdbg            # run without installing
+    cargo install skillsdbg                   # from crates.io
+    curl -fsSL https://github.com/agentskillspro/skillsdbg/releases/latest/download/install.sh | sh
+
+One static binary for Linux, macOS and Windows. The VS Code extension is
+[`agentskillspro.skillsdbg`](editors/vscode/).
+
+## What do you need?
+
+### "What does the model actually get when my skill runs?"
+
+    skillsdbg show deploy prod
+
+![skillsdbg show rendering the deploy skill for /deploy prod: $0 filled with prod, $1 left as written because no second argument was given, the git command shown where its output will go, and the runbook listed as an on-demand file nothing mentions](.github/assets/show-dry.png)
+
+You get the text the agent builds, with the values it filled in highlighted.
+Placeholders that got nothing are marked: a missing `$1` stays as written,
+a missing named argument is empty. Commands are shown, not run. Files the skill
+links to are listed with their size: the agent opens them only if it
+decides to, so they don't cost anything until then. Pipe it to get just the
+text: `skillsdbg show deploy prod > what-claude-sees.md`.
+
+### "It works on my machine, and fails for everyone else"
+
+    skillsdbg show release-notes v1.0 --exec
+
+![Animation: skillsdbg show release-notes v1.0 --exec runs the skill's commands; the python3 scripts/group_commits.py command fails because the path is relative and a red banner says the agent would abort the skill; the line is changed to use ${CLAUDE_SKILL_DIR}, and the rerun succeeds](.github/assets/abort-fix.gif)
+
+`--exec` runs the skill's commands the way the agent does: in your project
+folder, not the skill's. A command that fails aborts the whole skill, and
+the model never sees any of it. skillsdbg shows which command, its error,
+and the line to fix. Here, `scripts/group_commits.py` has to be
+`${CLAUDE_SKILL_DIR}/scripts/group_commits.py`; after that change the rerun
+goes through. [The full output as a still image](.github/assets/show.png).
+
+### "Why does it still say $1?"
+
+    skillsdbg step deploy prod
+
+![skillsdbg step walking through the deploy skill: its listing line (hidden from the model because of disable-model-invocation), the arguments with $1 not given, each placeholder and what it became, the command, and the final text](.github/assets/step.png)
+
+Walk through a run the way the agent processes it: the one line the agent
+sees before choosing the skill (or that it's hidden), how your arguments split into `$0`, `$1`
+and named arguments, every placeholder and what it became, each command,
+and the final text. With `--exec`, it pauses before each command like a
+breakpoint: run it, skip it, or stop.
+
+![Animation: skillsdbg step release-notes v1.0 --exec moves through the phases with Enter, pauses before each command with "run, skip, run all, stop", runs it and shows its result, and ends on the abort](.github/assets/step.gif)
+
+### "Tell me what's wrong and how to fix it"
+
+    skillsdbg check deploy
+
+![skillsdbg check printing compiler-style findings for the deploy skill: a broken link with a caret under the path and "did you mean references/runbook.md", an unquoted argument-hint, and a script that isn't executable](.github/assets/check.png)
+
+Every finding has a code, the line, and usually the exact change. The ones
+that bite at runtime:
+
+| You wrote | What happens | Code |
+|---|---|---|
+| `[runbook](references/runbok.md)` | The agent can't open it | `broken-link` |
+| `` !`python3 scripts/x.py` `` | Not found in the user's project; the skill aborts | `command-relative-path` |
+| `` !`git branch --show-current` `` | Outside a git repository, the skill aborts | `command-can-abort` |
+| `` !`npm test` `` with no `allowed-tools` entry | Injected commands never prompt: outside auto mode the skill aborts | `command-not-preapproved` |
+| `` !`gh pr view $0` `` | The user's input becomes shell source, quoted or not | `command-argument` |
+| `argument-hint` but no `$ARGUMENTS` | The input is appended at the very end | `unused-argument-hint` |
+| `Plans start at $5` | With six or more arguments, `$5` becomes the sixth | `dollar-number` |
+| `argument-hint: [env] [region]` | Not valid YAML; strict agents drop the frontmatter | `unquoted-brackets` |
+
+Every check: [skillsdbg.agentskillspro.com/docs/checks](https://skillsdbg.agentskillspro.com/docs/checks/),
+or `skillsdbg check --explain <code>`.
+
+### "Stop broken skills reaching main"
+
+```yaml
+# .github/workflows/skills.yml
+name: skills
+on: [pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npx -y @agentskillspro/skillsdbg check --format github
+```
+
+![A rendering of how GitHub shows the annotations from skillsdbg check --format github (drawn from the real output, not a screenshot of github.com): an error on the broken link and on the relative script path, a warning on the unquoted argument-hint](.github/assets/ci.png)
+
+Errors fail the job and show up on the pull request's lines. Add `--strict`
+to fail on warnings too.
+
+### "I want to see problems while I write the skill"
+
+Install the VS Code extension (`agentskillspro.skillsdbg`), or point any
+editor's LSP client at `skillsdbg lsp`. You get:
+
+- the same findings as you type, with quick fixes (correct the link, quote
+  the value, prefix `${CLAUDE_SKILL_DIR}/`, pre-approve the command);
+- hover on any field, placeholder or command to see what it becomes;
+- completion for fields, tool names, `$ARGUMENTS`/`${CLAUDE_…}` and file paths;
+- go to the linked file;
+- a live "what the model reads" preview beside the editor;
+- breakpoints on a skill's commands, with arguments and command output in
+  the Variables view (`skillsdbg dap`).
+
+Neovim, Helix and other editors: [editor setup](https://skillsdbg.agentskillspro.com/docs/editor/).
+
+### "Send a teammate exactly what I saw"
+
+    skillsdbg login
+    skillsdbg share release-notes v1.0 --exec
+
+![The shared-run page on skillsdbg.agentskillspro.com: the /release-notes v1.0 invocation, the abort banner, the partial render that was never sent to the model, the commands with their exit codes, and the findings](.github/assets/share-viewer.png)
+
+`share` uploads one run and prints a link anyone can open for 90 days. Before
+uploading, it says what the link will contain and where it's going, and masks
+values that look like keys or tokens in every field. Masking is best-effort:
+`skillsdbg share … --dry-run` prints exactly what would be sent. To share a run
+you already looked at, save it and share the file:
+`skillsdbg show release-notes v1.0 --exec --json > run.json`, then
+`skillsdbg share --trace run.json`.
+
+It needs a free AgentSkillsPro account; if you're already logged in to
+[pruf](https://pruf.agentskillspro.com) or [serum](https://serum.agentskillspro.com)
+on the same API, skillsdbg uses that login.
+
+**Without an account, everything else works the same.**
+
+### "Send it to a model and see what it does"
+
+    ANTHROPIC_API_KEY=… skillsdbg run fix-issue 42
+
+Renders the skill and sends it to a model with your own key (Anthropic or
+OpenAI), or to a local Ollama with `SKILLSDBG_PROVIDER=local`. For any other
+OpenAI-compatible server: `SKILLSDBG_PROVIDER=custom SKILLSDBG_ENDPOINT=… SKILLSDBG_MODEL=…`. Add `--prompt "fix the login redirect"` to see
+how the model handles the skill after a user request.
+
+### "Start a new skill the right way"
+
+    skillsdbg new triage-bug
+
+Creates `.claude/skills/triage-bug/SKILL.md` that passes `check`, with
+examples of commands and linked files in a comment. Add `--personal` for
+`~/.claude/skills`.
+
+### "Let Claude debug its own skills"
+
+Copy [`skill/skillsdbg`](skill/skillsdbg/SKILL.md) into `.claude/skills/`.
+Claude then uses skillsdbg when you ask it to check, preview or fix a skill.
+
+## How the agent runs a skill
+
+skillsdbg follows the [Claude Code skills documentation](https://code.claude.com/docs/en/skills).
+Token counts are estimates (about four characters per token).
+
+1. **Before it runs**, only one line per skill is in context: the name (the
+   folder name if unset), and the description plus `when_to_use`, cut at 1536
+   characters. Without a description, the body's first line is used.
+   `disable-model-invocation: true` removes even that line. Personal skills
+   win over project skills with the same name, and `.claude/skills` folders
+   in parent directories up to the repository root are loaded too.
+2. **When it runs**, arguments are split like a shell would split them.
+   `$ARGUMENTS` is everything, `$0` or `$ARGUMENTS[0]` is the first, and
+   `arguments: [issue]` names them (`$issue`). A missing `$1` stays as
+   written, and a missing named argument is empty. `\$1` is a literal `$1`.
+   `${CLAUDE_SKILL_DIR}`, `${CLAUDE_SESSION_ID}` and `${CLAUDE_PROJECT_DIR}`
+   are filled in, even inside the inserted arguments. If no placeholder
+   received an argument, the arguments are appended as `ARGUMENTS: …`.
+3. **Commands run** (`` !`cmd` `` at the start of a line or after a space,
+   and ` ```! ` blocks; not examples inside other code fences) in your
+   project folder, through bash, with stderr in the output. They never
+   prompt for permission: a command that no `allowed-tools` entry,
+   permission rule or read-only exemption allows stops the skill, unless
+   you're in auto mode. So does the first command that fails, except exit 1
+   from `grep`, `rg`, `find`, `diff`, `test`, `git diff` and `git grep`.
+   Each command has 2 minutes.
+4. **The model reads the result**, or nothing if the skill aborted. Linked
+   files are not included; the model opens them later if it decides to.
+
+## Privacy
+
+The overview, `check`, and `show`/`step` without `--exec` read local files
+and touch nothing else; `new` also writes the skill it creates. Beyond that:
+
+- `--exec` runs the skill's commands on your machine, as you; they can read
+  files and use the network, like any shell command.
+- `run`, and the `prompt` commands that analyze or fix templates, send text to
+  the model provider you configured.
+- `login`, `whoami`, `logout` and `share` talk to AgentSkillsPro; `share`
+  uploads one masked run (see above).
+
+## Prompt templates
+
+skillsdbg also debugs `.prompt.rtpl` prompt templates (the project it grew
+out of): `skillsdbg prompt render|debug|analyze|coverage|mutate|test …`.
+See [prompt templates](https://skillsdbg.agentskillspro.com/docs/prompt-templates/)
+and [`examples/prompts`](examples/prompts/).
+
+## Try it on the demo
+
+[`examples/demo`](examples/demo/) has five skills, each broken in a
+different, realistic way:
+
+    cd examples/demo && skillsdbg
+
+## Docs
+
+[skillsdbg.agentskillspro.com/docs](https://skillsdbg.agentskillspro.com/docs/):
+getting started, CLI reference, all checks, editor setup, CI, the JSON trace
+format, and sharing.
+
+## Development
+
+    cargo test --workspace
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo run -p skillsdbg -- show examples/demo/.claude/skills/deploy prod
+
+Architecture and crate layout: [docs/architecture.md](docs/architecture.md).
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
-## What is PromptDbg?
+skillsdbg is part of [AgentSkillsPro](https://www.agentskillspro.com), alongside:
 
-PromptDbg is a debugger for large-language-model prompts. It treats prompts as programs: you write them in structured `.prompt.rtpl` files (Rust-style templates with inline `@rule`, `@condition`, and `@breakpoint` annotations), the toolchain compiles them to a stable intermediate representation, and you debug them with the same primitives you use for code — breakpoints, stepping, scoped variable inspection, and structured execution traces. A `tower-lsp`-based language server powers in-editor diagnostics, outline trees, and code lenses. A Debug Adapter Protocol server drives the same debugger from VS Code, the CLI, or any DAP-aware editor. PromptDbg is written in Rust, ships as a single static binary, and runs entirely on your machine.
+- [pruf](https://pruf.agentskillspro.com): does your skill fire when it should?
+- [kungfu](https://kungfu.agentskillspro.com): is it safe to install?
+- [serum](https://serum.agentskillspro.com): which model should run it?
 
-## Why PromptDbg?
-
-- *"My prompts drift silently between runs and I don't know why."*
-  PromptDbg compiles each prompt to a stable IR and records exactly which rules fired, which conditions evaluated, and which branches were taken. Behaviour changes show up in a diffable trace, not in production.
-
-- *"I debug prompts by adding `print` statements and re-running."*
-  Set breakpoints on rules and conditions like any other debugger. Pause on entry, step through template branches, inspect rendered intermediate state, then resume with the LLM call attached.
-
-- *"Switching providers means rewriting my tooling."*
-  One `ProviderClient` trait sits in front of OpenAI, Anthropic, Ollama, vLLM, LM Studio, and any OpenAI-compatible HTTP endpoint. Change a config value, not your prompts.
-
-- *"My prompt engineering doesn't have regression tests."*
-  PromptDbg generates targeted positive / negative / edge-case tests per rule, caches LLM responses content-addressed for replay, and exposes lint diagnostics for conflicts, unreachable rules, and malformed annotations.
-
-- *"My prompts have no structure I can review or version."*
-  `.prompt.rtpl` files are plain text with explicit annotations. They diff cleanly in git, lint cleanly in CI, and produce stable IR you can snapshot — so prompt review feels like code review.
-
-## See it in action
-
-A prompt file with annotations and template logic:
-
-```rtpl
-// hello.prompt.rtpl
-// @rule RULE:GREETING category=style
-// @provider openai model=gpt-4o-mini
-
-You are a friendly assistant.
-
-{% if user.role == "admin" %}
-  // @rule RULE:ADMIN_TONE
-  Address the user with full technical detail.
-{% else %}
-  // @rule RULE:CASUAL_TONE
-  Keep responses light and conversational.
-{% endif %}
-
-// @breakpoint BREAKPOINT:BEFORE_ANSWER conditionRef=RULE:ADMIN_TONE
-Now answer: {{ user.message }}
-```
-
-What VS Code shows once the language server attaches:
-
-```
-hello.prompt.rtpl                                        ─ PROMPTDBG ──
-  ●  1   // @rule RULE:GREETING category=style                ▸ Debug
-  ▸  2   // @provider openai model=gpt-4o-mini
-     4   You are a friendly assistant.
-     6 ⊕ {% if user.role == "admin" %}                       ▸ Run tests
-  ●  7      // @rule RULE:ADMIN_TONE
-     8      Address the user with full technical detail.
-     9 ⊖ {% else %}
-    10      // @rule RULE:CASUAL_TONE
-    11      Keep responses light and conversational.
-    12   {% endif %}
-  ◉ 14   // @breakpoint BREAKPOINT:BEFORE_ANSWER             ▶ stopped
-    15   Now answer: {{ user.message }}
-
-OUTLINE                              VARIABLES (paused at line 14)
-├─ RULE:GREETING            method   user.role     = "admin"
-├─ RULE:ADMIN_TONE          method   user.message  = "How do I..."
-├─ RULE:CASUAL_TONE         method   _rendered     = "You are a frie…"
-└─ BREAKPOINT:BEFORE_ANSWER bool     _rules_used   = [GREETING, ADMIN]
-```
-
-A `PromptTrace` snippet showing what fired during the run:
-
-```json
-{
-  "session_id": "trc-2026-05-22-…",
-  "steps": [
-    { "kind": "Plan",      "explanation": "Compiling 3 rules, 1 condition" },
-    { "kind": "Execution", "explanation": "Branch user.role == 'admin' taken",
-      "rules_used": ["RULE:GREETING", "RULE:ADMIN_TONE"],
-      "rules_considered": ["RULE:CASUAL_TONE"] },
-    { "kind": "Breakpoint", "explanation": "BEFORE_ANSWER hit at line 14",
-      "breakpoints_hit": ["BREAKPOINT:BEFORE_ANSWER"] },
-    { "kind": "Llm",       "partial_answer": "To configure the…" }
-  ]
-}
-```
-
-## Quick start
-
-### Install
-
-```bash
-# Single command — fetches and builds the CLI from crates.io.
-cargo install promptdbg
-
-# Or build from source.
-git clone https://github.com/skelf-research/lmdbg.git
-cd lmdbg && cargo build --release
-```
-
-The VS Code extension installs from the marketplace once published; until then:
-
-```bash
-code --install-extension promptdbg-0.1.0.vsix
-```
-
-### Configure a provider
-
-PromptDbg auto-detects providers from environment variables. Set one of these and you're done:
-
-```bash
-export OPENAI_API_KEY="sk-..."
-# or
-export ANTHROPIC_API_KEY="sk-ant-..."
-# or for local models (Ollama)
-export PROMPTDBG_PROVIDER=local
-```
-
-Verify the detected configuration:
-
-```bash
-promptdbg config
-```
-
-### Debug your first prompt
-
-Create `hello.prompt.rtpl`:
-
-```rtpl
-// @rule RULE:GREETING
-You are a friendly assistant.
-
-{{ user_input }}
-```
-
-Run it:
-
-```bash
-promptdbg debug hello.prompt.rtpl --context '{"user_input": "Hi!"}'
-```
-
-Or open it in VS Code and press <kbd>F5</kbd>.
-
-That's it — no config file required for the happy path. The [Getting Started guide](https://promptdbg.dev/getting-started/) covers the full walkthrough.
-
-## Features at a glance
-
-| Surface | Capability |
-|---|---|
-| **Editing** | Outline tree from compiled IR (rules → methods, conditions → events, breakpoints → bool) |
-| | Semantic tokens for `.prompt.rtpl` syntax, annotations, and template directives |
-| | Code lenses: *Debug prompt*, *Run tests*, *Toggle breakpoint* |
-| | Real-time diagnostics: conflicts, unreachable rules, malformed annotations, template parse errors |
-| | Document symbols + go-to-definition across rule references |
-| **Debugging** | Breakpoints on rules, conditions, and template lines |
-| | Step-debug template branches and loop iterations |
-| | Scoped variables view (`context`, trace state, skill phase, command output, references) |
-| | Conditional breakpoints with dot-path variable lookup (`user.role == "admin"`) |
-| | Template-only mode renders without making an LLM call |
-| **Analysis** | SLM-powered IR generation (use a fast model like GPT-4o-mini or Claude Haiku) |
-| | Lint catalogue: conflicts, unreachable, malformed, style, safety |
-| | Auto-generated test cases per rule (positive / negative / edge) |
-| | Suggested breakpoint locations |
-| | One-click lint autofixes |
-| **Providers** | OpenAI (default + custom models) |
-| | Anthropic (Claude family) |
-| | Any OpenAI-compatible HTTP endpoint (vLLM, LM Studio, custom gateways) |
-| | Local models via Ollama (`localhost:11434` by default) |
-| **Output** | Structured `PromptTrace` JSON for every run |
-| | Content-addressed response cache for deterministic replay |
-| | Telemetry hooks: lint coverage, breakpoint hit rate, provider success/latency |
-
-## How it works
-
-```mermaid
-graph LR
-    A[.prompt.rtpl file] --> B[prompt_template]
-    B --> C[prompt_slm<br/>SLM compiler]
-    C --> D[Prompt IR]
-    D --> E[prompt_lsp<br/>editor features]
-    D --> F[prompt_runtime]
-    F --> G[Provider client]
-    G --> H[PromptTrace]
-    F --> I[prompt_dap<br/>debug session]
-```
-
-1. **Template evaluation** — `prompt_template` renders the `.prompt.rtpl` file against your context, recording every branch taken, variable accessed, and loop iteration.
-2. **IR generation** — `prompt_slm` calls a small fast model (or local annotation parser, in the LSP fast path) to compile rules, conditions, and breakpoints into a stable `PromptIR`.
-3. **Runtime execution** — `prompt_runtime` orchestrates the LLM call, instruments breakpoints against the rendered prompt, and produces a `PromptTrace`. The DAP server streams this to the editor; the CLI prints it.
-
-## PromptDbg vs alternatives
-
-The prompt-engineering ecosystem clusters around three jobs: **debug** (what is this prompt doing right now?), **observe** (how is this prompt behaving in production?), and **evaluate** (how does this prompt perform across a test set?). PromptDbg is the debug-first option.
-
-| | **PromptDbg** | LangSmith | Promptfoo | PromptLayer | Helicone |
-|---|---|---|---|---|---|
-| **Primary job** | Debug | Observe | Evaluate | Observe | Observe |
-| Breakpoints & step-debug | ✅ | — | — | — | — |
-| Stable IR / structured traces | ✅ | partial | — | — | — |
-| LSP / in-editor diagnostics | ✅ | — | — | — | — |
-| Static lint & autofix | ✅ | — | — | — | — |
-| Test generation (per-rule) | ✅ | — | ✅ | — | — |
-| Self-hostable | ✅ | partial (cloud-first) | ✅ | partial | ✅ |
-| Local-model support | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Claude Skills (`SKILL.md`) | ✅ | — | — | — | — |
-| License | MIT | proprietary | MIT | proprietary | Apache 2.0 |
-| Stack | Rust + TypeScript | Python / TS | TypeScript | Python | TS / Node |
-
-**Pick PromptDbg if** you want IDE-grade tooling for authoring and debugging prompts before they ship. **Pair PromptDbg with** an observability tool (LangSmith / PromptLayer / Helicone) once those prompts are in production — they complement rather than replace each other. Use Promptfoo when your job is sweep-based evaluation across many models and inputs.
-
-## CLI
-
-```bash
-promptdbg run <file>             # Run a prompt file with an LLM
-promptdbg debug <file>           # Debug a prompt with breakpoints
-promptdbg analyze <file>         # Compile to IR and lint
-promptdbg render <file>          # Render template only (no LLM)
-promptdbg test <file>            # Generate test cases for rules
-promptdbg breakpoints <file>     # Suggest breakpoint locations
-promptdbg fix <file>             # Preview/apply lint autofixes
-promptdbg config                 # Show detected provider configuration
-promptdbg lsp                    # Start the Language Server
-promptdbg dap                    # Start the Debug Adapter
-promptdbg analyze-skill <file>   # Analyze a SKILL.md file
-promptdbg validate-skill <dir>   # Validate a skill directory (refs + scripts)
-promptdbg run-skill <path>       # Execute a skill end-to-end
-promptdbg debug-skill <path>     # Step through a skill with phase tracing
-```
-
-Add `--format json` to any command for machine-readable output. Full reference: [docs/cli/](https://promptdbg.dev/cli/).
-
-## Supported providers
-
-| Provider | Auto-detected from | Default model | Streaming | Notes |
-|---|---|---|---|---|
-| **OpenAI** | `OPENAI_API_KEY` | `gpt-4o` | ✅ | Use `gpt-4o-mini` for the analyzer model for speed. |
-| **Anthropic** | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` | ✅ | Claude Haiku recommended for the analyzer model. |
-| **Ollama (local)** | `PROMPTDBG_PROVIDER=local` | `llama3.1:8b` | ✅ | Defaults to `http://localhost:11434`. |
-| **vLLM / LM Studio** | `PROMPTDBG_PROVIDER=custom` + `endpoint` | — | ✅ | OpenAI-compatible chat completions API. |
-| **Custom HTTP** | `promptdbg.toml` with `kind = "CustomHttp"` | — | ✅ | Anything that speaks the OpenAI chat completions wire format. |
-
-Provider configuration sources are merged with this precedence (highest first): debug launch config → per-file annotations (`// @provider openai model=gpt-4`) → workspace `promptdbg.toml` → editor settings → environment variables.
-
-## Project layout
-
-```
-crates/
-  prompt_ir/         # Shared IR structs and serde helpers
-  prompt_template/   # Rust-style templating parser and evaluator
-  prompt_slm/        # LLM-powered analysis (IR generation, linting, tests)
-  prompt_runtime/    # LLM execution, trace instrumentation, caching, telemetry
-  prompt_lsp/        # Language server (tower-lsp)
-  prompt_dap/        # Debug Adapter Protocol implementation
-  prompt_config/     # Provider and workspace configuration handling
-  prompt_tests/      # Integration and regression tests (internal)
-  promptdbg/         # CLI binary
-editors/vscode/      # VS Code extension (TypeScript)
-documentation/       # MkDocs site (promptdbg.dev)
-docs/                # In-repo quick-reference docs
-templates/           # Sample prompts and configs
-examples/            # Runnable example prompts
-.github/workflows/   # CI and release pipelines
-```
-
-## FAQ
-
-### How is PromptDbg different from LangSmith?
-LangSmith is a hosted observability platform — it captures and analyses prompt runs *after* they happen. PromptDbg is a local debugger — it lets you step through a prompt *before* it ships. They overlap on traces (both emit them), but PromptDbg is editor-first and LangSmith is dashboard-first. Most teams use both: PromptDbg in development, LangSmith in production.
-
-### Can I use PromptDbg without an LLM provider?
-Yes. Run `promptdbg render <file>` or `promptdbg debug <file> --template-only` to render the template with your context and inspect branches, variable lookups, and loop iterations — no API key required. This is also the recommended way to iterate on substitutions and skill commands without spending tokens.
-
-### Does PromptDbg work with local models like Ollama?
-Yes. Set `PROMPTDBG_PROVIDER=local` (or add `kind = "Local"` to `promptdbg.toml`). PromptDbg targets `http://localhost:11434` by default and speaks the OpenAI-compatible API that Ollama exposes. The same path works for vLLM, LM Studio, and custom self-hosted gateways.
-
-### Is PromptDbg production-ready?
-Yes — 0.1.0 is the stable release. The Rust public API, the `.prompt.rtpl` and `SKILL.md` formats, and the DAP/LSP wire protocols are stable across the 0.1.x series. CI runs `cargo build`, `cargo test`, `cargo clippy -D warnings`, `cargo fmt --check`, and `cargo doc -D warnings` on every push. See the [roadmap](docs/roadmap.md) for the post-0.1 direction.
-
-### Why Rust?
-The debugger sits in the hot path between every keystroke and the LLM call. Rust gives us startup latency in single-digit milliseconds, a single static binary per platform, and a workspace structure that lets the same crates power the LSP, the DAP, the CLI, and library embedders. The VS Code extension is TypeScript; everything below the protocol boundary is Rust.
-
-### What is a `.prompt.rtpl` file?
-A Rust-templated prompt file: plain text plus `{{ variable }}` interpolation, `{% if %}` / `{% for %}` control flow, and `// @rule` / `// @condition` / `// @breakpoint` annotations. PromptDbg compiles each `.prompt.rtpl` to a stable IR so the editor and runtime can reason about its structure. See the [Template Syntax guide](https://promptdbg.dev/guide/templates/).
-
-### Can I use PromptDbg in CI?
-Yes. `promptdbg analyze <file> --format json` exits non-zero on error-severity diagnostics and emits a machine-readable report. `promptdbg validate-skill <dir>` does the same for skill directories. Cache provider responses by pointing `[cache] cache_dir` at a CI cache path so replay runs are free.
-
-### Does PromptDbg support Claude Skills (`SKILL.md`)?
-Yes. PromptDbg parses Claude-style `SKILL.md` frontmatter, validates `allowed-tools` and `argument-hint` declarations, tracks `$ARGUMENTS` / `${CLAUDE_SESSION_ID}` substitutions and `!command` execution sites, and ships dedicated CLI subcommands: `analyze-skill`, `validate-skill`, `run-skill`, `debug-skill`. The DAP debugger surfaces skill phases (substitution, reference loading, command execution, prompt build, LLM call) as discrete steps.
-
-## Roadmap snapshot
-
-PromptDbg 0.1.0 is the stable, production-ready release. Coming next:
-
-- VS Code Marketplace + Open VSX listings, JetBrains plugin via the existing LSP.
-- Streaming traces over DAP and an embedded web playground at `promptdbg.dev/play`.
-- Additional provider adapters: Gemini, Mistral, Cohere, AWS Bedrock.
-- Semantic IR diffing for cross-run regression detection.
-
-Full milestones: [docs/roadmap.md](docs/roadmap.md) (in-repo) · [promptdbg.dev/roadmap](https://promptdbg.dev/contributing/roadmap/) (canonical).
-
-## Community
-
-- 💬 [GitHub Discussions](https://github.com/skelf-research/lmdbg/discussions) — questions, ideas, show-and-tell.
-- 🐛 [Issues](https://github.com/skelf-research/lmdbg/issues) — bug reports and feature requests (use the templates).
-- 📓 [Contributing guide](CONTRIBUTING.md) — local setup, code style, PR process.
-- 📰 [Changelog](CHANGELOG.md) — release history, Keep-a-Changelog format.
-
-## License
-
-[MIT](LICENSE) © PromptDbg Contributors.
-
----
-
-<sub>
-<b>Topics:</b> LLM prompt debugger · prompt engineering tools · prompt versioning · LSP for prompts · DAP for prompts · structured prompts · prompt regression testing · prompt linting · OpenAI debugger · Anthropic debugger · Ollama debugger · Claude Skills debugger · VS Code prompt extension · Rust LLM tooling · self-hostable prompt IDE
-</sub>
+MIT licensed.

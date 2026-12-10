@@ -1,184 +1,471 @@
 name: Release
 
+# Tag vX.Y.Z on main to publish: GitHub Release (binaries + sha256, install.sh,
+# VS Code .vsix), crates.io, npm, and (when the tokens are configured) the
+# VS Code Marketplace and Open VSX. Re-running is safe: already-published
+# versions are skipped everywhere.
+#
+# Order: preflight (tag is on main, tag matches the crate version) -> the full
+# CI workflow on the tagged commit -> build -> test the exact archives, npm
+# tarballs and .vsix that will ship -> GitHub Release -> registries. Nothing is
+# published until every artifact has passed its smoke test.
+#
+# Secrets:
+#   CARGO_REGISTRY_TOKEN  crates.io (optional once crates.io trusted publishing is set up)
+#   NPM_TOKEN             npm (optional once npm trusted publishing is set up for the
+#                         wrapper and all five platform packages; needed for the very
+#                         first publish, since npm can only trust existing packages)
+#   VSCE_PAT              VS Code Marketplace (publisher "agentskillspro"); skipped if unset
+#   OVSX_PAT              Open VSX (namespace "agentskillspro"); skipped if unset
+#
+# Actions are pinned to commit SHAs (the comment is the tag they resolved from).
+
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
 
 env:
   CARGO_TERM_COLOR: always
+  # npm >= 11.5.1 is required for trusted publishing (OIDC). Node 22 ships npm 10.
+  NPM_VERSION: 11.6.2
+  VSCE_VERSION: 3.9.2
+  OVSX_VERSION: 1.4.0
+
+permissions:
+  contents: read
 
 jobs:
-  build-binaries:
-    name: Build (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Tagged commit is on main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on origin/main; tag a commit that is on main"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      - id: version
+        name: Tag matches crate version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="skillsdbg") | .version')
+          if [ "$tag" != "$crate" ]; then
+            echo "::error::tag v$tag does not match skillsdbg crate version $crate"; exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+          case "$tag" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+
+  # Every CI job (tests on three OSes, MSRV, clippy, audit, packaging, ...) on
+  # the tagged commit. Its ci-success job fails unless all of them pass.
+  ci:
+    name: CI
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: [preflight, ci]
     strategy:
+      fail-fast: true
       matrix:
         include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            artifact_name: promptdbg
-            asset_name: promptdbg-linux-amd64
-          - os: ubuntu-latest
-            target: aarch64-unknown-linux-gnu
-            artifact_name: promptdbg
-            asset_name: promptdbg-linux-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact_name: promptdbg
-            asset_name: promptdbg-darwin-amd64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact_name: promptdbg
-            asset_name: promptdbg-darwin-arm64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact_name: promptdbg.exe
-            asset_name: promptdbg-windows-amd64.exe
-
+          - { name: linux-x86_64,   target: x86_64-unknown-linux-musl,  os: ubuntu-latest,  zig: true }
+          - { name: linux-arm64,    target: aarch64-unknown-linux-musl, os: ubuntu-latest,  zig: true }
+          - { name: darwin-x86_64,  target: x86_64-apple-darwin,        os: macos-latest }
+          - { name: darwin-arm64,   target: aarch64-apple-darwin,       os: macos-latest }
+          - { name: windows-x86_64, target: x86_64-pc-windows-msvc,     os: windows-latest }
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-
-      - name: Install cross-compilation tools (Linux ARM64)
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-
-      - name: Package binary
-        shell: bash
-        run: |
-          cd target/${{ matrix.target }}/release
-          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            7z a ../../../${{ matrix.asset_name }}.zip ${{ matrix.artifact_name }}
-          else
-            tar czvf ../../../${{ matrix.asset_name }}.tar.gz ${{ matrix.artifact_name }}
-          fi
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          name: ${{ matrix.asset_name }}
-          path: |
-            ${{ matrix.asset_name }}.tar.gz
-            ${{ matrix.asset_name }}.zip
+          key: ${{ matrix.target }}
+      - if: matrix.zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - if: matrix.zig
+        run: |
+          cargo install cargo-zigbuild --locked --version 0.24.1
+          cargo zigbuild --release --locked --target ${{ matrix.target }} -p skillsdbg
+      - if: "!matrix.zig"
+        run: cargo build --release --locked --target ${{ matrix.target }} -p skillsdbg
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir dist
+          cp target/${{ matrix.target }}/release/skillsdbg dist/
+          cd dist
+          tar -czf skillsdbg-${{ matrix.name }}.tar.gz skillsdbg
+          shasum -a 256 skillsdbg-${{ matrix.name }}.tar.gz > skillsdbg-${{ matrix.name }}.tar.gz.sha256
+          rm skillsdbg
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Compress-Archive -Path target/${{ matrix.target }}/release/skillsdbg.exe -DestinationPath dist/skillsdbg-${{ matrix.name }}.zip
+          $hash = (Get-FileHash dist/skillsdbg-${{ matrix.name }}.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  skillsdbg-${{ matrix.name }}.zip" | Out-File dist/skillsdbg-${{ matrix.name }}.zip.sha256 -Encoding ascii -NoNewline
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: skillsdbg-${{ matrix.name }}
+          path: dist/*
+          retention-days: 3
 
-  # Publish all workspace crates to crates.io via OIDC trusted publishing.
-  # Requires a trusted publisher to be configured for each crate on crates.io
-  # pointing at this repository + workflow file. No long-lived token needed.
-  publish-crates:
-    name: Publish to crates.io
-    needs: [build-binaries]
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
+  # Each archive exactly as it will be attached to the release: checksum,
+  # members, and `--version` from the extracted binary. Cross-built binaries
+  # run under emulation (qemu for linux-arm64, Rosetta for darwin-x86_64).
+  verify-archives:
+    name: Verify ${{ matrix.name }} archive
+    needs: [preflight, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64,   os: ubuntu-latest,  install-sh: true }
+          - { name: linux-arm64,    os: ubuntu-latest,  emulator: qemu-aarch64-static }
+          - { name: darwin-x86_64,  os: macos-latest,   emulator: arch -x86_64 }
+          - { name: darwin-arm64,   os: macos-latest,   install-sh: true }
+          - { name: windows-x86_64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      NAME: ${{ matrix.name }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Exchange OIDC token for crates.io token
-        id: auth
-        uses: rust-lang/crates-io-auth-action@v1
-
-      - name: Publish crates in dependency order
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: skillsdbg-${{ matrix.name }}
+          path: dist
+      - name: qemu for linux-arm64
+        if: matrix.name == 'linux-arm64'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static
+      - name: Rosetta for darwin-x86_64
+        if: matrix.name == 'darwin-x86_64'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Checksum, members and --version
+        if: runner.os != 'Windows'
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          EMULATOR: ${{ matrix.emulator }}
         run: |
           set -euo pipefail
-          # Topological order: leaf crates first, then dependents.
-          # `prompt_tests` is internal (publish = false) and excluded.
-          crates=(
-            prompt_ir
-            prompt_config
-            prompt_template
-            prompt_slm
-            prompt_runtime
-            prompt_lsp
-            prompt_dap
-            promptdbg
-          )
-          for c in "${crates[@]}"; do
-            echo "::group::Publishing $c"
-            cargo publish -p "$c"
-            # Give the sparse index time to refresh before the next dependent publishes.
-            sleep 30
-            echo "::endgroup::"
-          done
+          a="skillsdbg-$NAME.tar.gz"
+          (cd dist && shasum -a 256 -c "$a.sha256")
+          members="$(tar -tzf "dist/$a")"
+          if [ "$members" != "skillsdbg" ]; then
+            echo "::error::$a should contain only skillsdbg, has: $members"; exit 1
+          fi
+          x="$(mktemp -d)"
+          tar -xzf "dist/$a" -C "$x" skillsdbg
+          # $EMULATOR is empty, or a command and its flags.
+          # shellcheck disable=SC2086
+          out="$($EMULATOR "$x/skillsdbg" --version)"
+          echo "$out"
+          case "$out" in *"$VERSION"*) ;; *) echo "::error::$a reports '$out', expected $VERSION"; exit 1 ;; esac
+      - name: install.sh from these archives
+        if: matrix.install-sh
+        run: |
+          SKILLSDBG_DOWNLOAD_BASE="file://$PWD/dist" SKILLSDBG_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/skillsdbg" --version | grep -F "$VERSION"
+      - name: Checksum, members and --version
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $a = "dist/skillsdbg-$env:NAME.zip"
+          $expected = ((Get-Content "$a.sha256" -Raw) -split '\s+')[0]
+          $actual = (Get-FileHash $a -Algorithm SHA256).Hash.ToLower()
+          if ($expected -ne $actual) { throw "checksum mismatch for $a" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $a))
+          $names = @($zip.Entries | ForEach-Object { $_.FullName })
+          $zip.Dispose()
+          if ($names.Count -ne 1 -or $names[0] -ne 'skillsdbg.exe') { throw "$a should contain only skillsdbg.exe, has: $names" }
+          $x = Join-Path $env:RUNNER_TEMP 'skillsdbg-zip'
+          Expand-Archive -Path $a -DestinationPath $x -Force
+          $out = & (Join-Path $x 'skillsdbg.exe') --version
+          Write-Output $out
+          if ($LASTEXITCODE -ne 0 -or -not ("$out".Contains($env:VERSION))) { throw "$a reports '$out', expected $env:VERSION" }
 
-  # Build and publish the VS Code extension package to npm with build provenance.
-  # Uses npm trusted publishing (OIDC) — configure the trusted publisher on
-  # npmjs.com for this repo + workflow + environment so no NPM_TOKEN is needed.
-  publish-npm:
-    name: Publish VS Code extension to npm
-    needs: [build-binaries]
+  vscode:
+    name: Package VS Code extension
+    needs: [preflight, ci]
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
     defaults:
       run:
         working-directory: editors/vscode
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+      - name: Stamp version and package
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          # The Marketplace only accepts major.minor.patch, so a prerelease tag
+          # (v0.2.0-rc.1) packages as 0.2.0. Prereleases are attached to the
+          # GitHub release only, never published to a marketplace.
+          npm version "${VERSION%%-*}" --no-git-tag-version --allow-same-version
+          mkdir -p ../../dist
+          npx --no-install vsce package --out "../../dist/skillsdbg-vscode-${VERSION}.vsix"
+      - name: Verify the .vsix
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          npx --no-install vsce ls
+          vsix="../../dist/skillsdbg-vscode-${VERSION}.vsix"
+          unzip -Z1 "$vsix" > "$RUNNER_TEMP/vsix-files"
+          for f in extension.vsixmanifest extension/package.json extension/out/extension.js \
+                   extension/node_modules/vscode-languageclient/package.json extension/LICENSE.txt; do
+            grep -qxF "$f" "$RUNNER_TEMP/vsix-files" || { echo "::error::$f missing from the .vsix"; exit 1; }
+          done
+          if grep -E '^extension/src/|\.vsix$' "$RUNNER_TEMP/vsix-files"; then
+            echo "::error::the .vsix contains sources or nested packages"; exit 1
+          fi
+          v=$(unzip -p "$vsix" extension/package.json | jq -r .version)
+          [ "$v" = "${VERSION%%-*}" ] || { echo "::error::.vsix version $v, expected ${VERSION%%-*}"; exit 1; }
+          echo "$vsix: $(wc -l < "$RUNNER_TEMP/vsix-files") files, version $v"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: skillsdbg-vscode
+          path: dist/*.vsix
+          retention-days: 3
 
-      - name: Install dependencies
-        run: npm ci
+  npm-pack:
+    name: Pack npm packages
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/npm/skillsdbg/package-lock.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: skillsdbg-*-*
+          path: artifacts
+          merge-multiple: true
+      - name: Pack the wrapper and platform packages
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: node packages/npm/publish.mjs pack artifacts "$VERSION" npm-dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # Not "skillsdbg-*": those are attached to the GitHub release.
+          name: npm-packages
+          path: npm-dist/
+          retention-days: 3
 
-      - name: Compile TypeScript
-        run: npm run compile
+  # Install the packed tarballs (not the registry) and run them, on each OS.
+  npm-smoke:
+    name: npm smoke test (${{ matrix.os }})
+    needs: [preflight, npm-pack]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-packages
+          path: npm-dist
+      - name: Install from the tarballs and run --version
+        shell: bash
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: node packages/npm/publish.mjs smoke npm-dist "$VERSION"
 
-      - name: Publish with provenance
-        run: npm publish --provenance --access public
-
-  create-release:
-    name: Create Release
-    needs: [build-binaries, publish-crates, publish-npm]
+  github-release:
+    name: GitHub Release
+    needs: [preflight, build, verify-archives, vscode, npm-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          # The five archives and the .vsix; not npm-packages or CI's ci-vsix.
+          pattern: skillsdbg-*
           path: artifacts
-
-      - name: Generate changelog
-        id: changelog
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
         run: |
-          echo "Generating changelog..."
-          # Extract version from tag
-          VERSION=${GITHUB_REF#refs/tags/}
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
+          v="${{ needs.preflight.outputs.version }}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md
+          test -s notes.md || echo "skillsdbg v$v" > notes.md
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          name: PromptDbg ${{ steps.changelog.outputs.version }}
-          draft: false
-          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
-          generate_release_notes: true
+          name: v${{ needs.preflight.outputs.version }}
+          body_path: notes.md
           files: |
-            artifacts/**/*.tar.gz
-            artifacts/**/*.zip
+            artifacts/*
+            install.sh
+          prerelease: ${{ needs.preflight.outputs.prerelease == 'true' }}
+
+  crates-io:
+    name: Publish crates
+    needs: [preflight, github-release]
+    if: needs.preflight.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      # Trusted publishing (OIDC) once it is configured on crates.io for every
+      # crate; until then (and for the very first publish) CARGO_REGISTRY_TOKEN.
+      - name: crates.io trusted publishing
+        id: auth
+        continue-on-error: true
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish in dependency order (skip already-published)
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          # skillsdbg-tests is publish = false.
+          for crate in skillsdbg-ir skillsdbg-config skillsdbg-template skillsdbg-core skillsdbg-slm \
+                       skillsdbg-runtime skillsdbg-lsp skillsdbg-dap skillsdbg; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A "skillsdbg-release (github.com/agentskillspro/skillsdbg)" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION")
+            if [ "$status" = "200" ]; then
+              echo "$crate $VERSION already published, skipping"
+            else
+              cargo publish --locked -p "$crate"
+            fi
+          done
+
+  npm:
+    name: Publish npm
+    needs: [preflight, github-release]
+    if: needs.preflight.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: npm ${{ env.NPM_VERSION }} (trusted publishing needs >= 11.5.1)
+        run: |
+          npm install -g "npm@$NPM_VERSION"
+          v="$(npm --version)"
+          echo "npm $v"
+          node -e '
+            const [a, b, c] = process.argv[1].split(".").map(Number);
+            process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1);
+          ' "$v" || { echo "::error::npm $v is too old for trusted publishing (needs >= 11.5.1)"; exit 1; }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-packages
+          path: npm-dist
+      - name: Publish the smoke-tested tarballs (platform packages, then the wrapper)
+        env:
+          # Trusted publishing is tried first; this token is the fallback.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          # npm only signs provenance for public source repositories.
+          if [ "$PRIVATE_REPO" = "true" ]; then
+            echo "::warning::repository is private: publishing without --provenance"
+            node packages/npm/publish.mjs publish npm-dist "$VERSION"
+          else
+            node packages/npm/publish.mjs publish npm-dist "$VERSION" --provenance
+          fi
+
+  vscode-marketplace:
+    name: Publish VS Code extension
+    needs: [preflight, github-release]
+    if: needs.preflight.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: skillsdbg-vscode
+          path: vsix
+      - name: VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then
+            echo "::notice::VSCE_PAT not set, skipping the VS Code Marketplace"; exit 0
+          fi
+          npx --yes "@vscode/vsce@$VSCE_VERSION" publish --skip-duplicate --packagePath "vsix/skillsdbg-vscode-${VERSION}.vsix"
+      - name: Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "::notice::OVSX_PAT not set, skipping Open VSX"; exit 0
+          fi
+          npx --yes "ovsx@$OVSX_VERSION" publish "vsix/skillsdbg-vscode-${VERSION}.vsix" --skip-duplicate
+
+  # After publishing: the registries serve what was tested above.
+  smoke:
+    name: Smoke test published packages
+    needs: [preflight, crates-io, npm]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: npx
+        shell: bash
+        run: |
+          for _ in 1 2 3 4 5; do
+            out=$(npx -y "@agentskillspro/skillsdbg@${{ needs.preflight.outputs.version }}" --version) && break
+            sleep 30
+          done
+          echo "$out"
+          echo "$out" | grep -q "${{ needs.preflight.outputs.version }}"
+      - name: install.sh
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/v${{ needs.preflight.outputs.version }}/install.sh" \
+            | SKILLSDBG_VERSION="${{ needs.preflight.outputs.version }}" SKILLSDBG_INSTALL_DIR="$HOME/bin" sh
+          "$HOME/bin/skillsdbg" --version

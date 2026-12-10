@@ -1,0 +1,28 @@
+[package]
+name = "skillsdbg-core"
+description = "Parse, render and check Agent Skills (SKILL.md) exactly as the agent sees them: substitutions, !`commands`, links and context cost."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["claude", "skills", "agent-skills", "skill-md", "debugger"]
+categories = ["development-tools", "parser-implementations"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+pulldown-cmark = { workspace = true }
+sha2 = { workspace = true }
+schemars = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

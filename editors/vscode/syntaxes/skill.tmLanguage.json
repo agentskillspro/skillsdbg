@@ -1,0 +1,107 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Agent Skill (SKILL.md)",
+  "scopeName": "text.html.markdown.skill",
+  "comment": "SKILL.md: YAML frontmatter, Markdown body, plus what changes between the file and the text the agent receives (!`commands`, $ARGUMENTS-style substitutions). The substitutions live in this grammar's own `injections` so they win over Markdown's inline math, which would otherwise claim `$ARGUMENTS ... $`.",
+  "patterns": [
+    {
+      "include": "#frontmatter"
+    },
+    {
+      "include": "text.html.markdown"
+    }
+  ],
+  "injections": {
+    "L:text.html.markdown.skill -meta.embedded.block.frontmatter": {
+      "patterns": [
+        {
+          "include": "#command"
+        },
+        {
+          "include": "#arguments"
+        },
+        {
+          "include": "#environment"
+        }
+      ]
+    }
+  },
+  "repository": {
+    "frontmatter": {
+      "comment": "YAML frontmatter: name, description, allowed-tools, argument-hint, ...",
+      "begin": "\\A(---)\\s*$",
+      "end": "^(---|\\.\\.\\.)\\s*$",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.frontmatter.begin.skill markup.heading.frontmatter.skill"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.frontmatter.end.skill markup.heading.frontmatter.skill"
+        }
+      },
+      "contentName": "meta.embedded.block.frontmatter source.yaml",
+      "patterns": [
+        {
+          "include": "source.yaml"
+        }
+      ]
+    },
+    "command": {
+      "comment": "!`git status` runs before the skill is sent; its output replaces it.",
+      "match": "(!)(`)([^`\\n]+)(`)",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.command.skill"
+        },
+        "2": {
+          "name": "punctuation.definition.command.begin.skill"
+        },
+        "3": {
+          "name": "meta.embedded.inline.shell",
+          "patterns": [
+            {
+              "include": "source.shell"
+            }
+          ]
+        },
+        "4": {
+          "name": "punctuation.definition.command.end.skill"
+        }
+      }
+    },
+    "arguments": {
+      "patterns": [
+        {
+          "comment": "$ARGUMENTS and $ARGUMENTS[0]",
+          "match": "(\\$ARGUMENTS)(?:(\\[)(\\d+)(\\]))?",
+          "captures": {
+            "1": {
+              "name": "variable.language.arguments.skill"
+            },
+            "2": {
+              "name": "punctuation.definition.index.begin.skill"
+            },
+            "3": {
+              "name": "constant.numeric.index.skill"
+            },
+            "4": {
+              "name": "punctuation.definition.index.end.skill"
+            }
+          }
+        },
+        {
+          "comment": "$0, $1, ... (shorthand for $ARGUMENTS[N])",
+          "match": "\\$\\d+\\b",
+          "name": "variable.language.arguments.skill"
+        }
+      ]
+    },
+    "environment": {
+      "comment": "${CLAUDE_SESSION_ID}, ${CLAUDE_SKILL_DIR}, ...",
+      "match": "\\$\\{CLAUDE_[A-Z0-9_]+\\}",
+      "name": "variable.language.environment.skill"
+    }
+  }
+}
