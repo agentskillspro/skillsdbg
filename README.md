@@ -241,8 +241,8 @@ Every command an agent needs also speaks JSON: `skillsdbg --json`,
 We test this with real agents on the demo skills
 ([`scripts/agent-test.sh`](scripts/agent-test.sh)). Given only "these skills
 fail, fix them", with skillsdbg installed by `setup` and never mentioned,
-Codex found the skill and fixed every error and warning. Over MCP, Codex and
-Claude Code fixed every error.
+Codex and Claude Code found the skill and fixed every error and warning in
+every run.
 
 ## How the agent runs a skill
 

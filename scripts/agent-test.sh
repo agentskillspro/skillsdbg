@@ -9,23 +9,33 @@
 #   scripts/agent-test.sh codex mcp      # Codex, skillsdbg as an MCP server
 #   scripts/agent-test.sh claude cli     # Claude Code (claude -p)
 #   scripts/agent-test.sh claude mcp
+#   scripts/agent-test.sh claude none    # no skillsdbg at all: the baseline
 #   scripts/agent-test.sh codex setup    # `skillsdbg setup` ran in the project and the
 #                                        # task doesn't name skillsdbg: is it found?
 #
 # Env: SKILLSDBG_BIN (default target/release/skillsdbg), TIMEOUT (seconds, 1200),
-#      OUT (results dir), PROMPT (override the task).
+#      OUT (results dir), PROMPT (override the task), SKILLS_DIR (where the
+#      broken skills go; default .claude/skills. Claude Code asks before every
+#      write under .claude/ and `claude -p` can't answer, so use
+#      SKILLS_DIR=.agents/skills to let Claude's own edits land).
 set -euo pipefail
 AGENT=${1:?agent: codex|claude}
 MODE=${2:-cli}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$(realpath "${SKILLSDBG_BIN:-$ROOT/target/release/skillsdbg}")
+SCORE_BIN=$(realpath "${SCORE_BIN:-$BIN}")  # scores every run the same way
 TIMEOUT=${TIMEOUT:-1200}
 OUT=${OUT:-$(mktemp -d /tmp/skillsdbg-agent-XXXX)}
 PROJ="$OUT/project"
+SKILLS_DIR=${SKILLS_DIR:-.claude/skills}
 mkdir -p "$OUT"
 
 # A project with history, so release-notes' git commands work.
 cp -r "$ROOT/examples/demo" "$PROJ"
+if [ "$SKILLS_DIR" != .claude/skills ]; then
+  mkdir -p "$PROJ/$(dirname "$SKILLS_DIR")"
+  mv "$PROJ/.claude/skills" "$PROJ/$SKILLS_DIR"
+fi
 (
   cd "$PROJ"
   git init -q
@@ -36,14 +46,14 @@ cp -r "$ROOT/examples/demo" "$PROJ"
   git -c user.email=t@e -c user.name=t commit -qm "fix: login redirect"
 )
 
-if [ "$MODE" = setup ]; then
-  (cd "$PROJ" && "$BIN" setup >"$OUT/setup.log" 2>&1)
-  DEFAULT_PROMPT="The Agent Skills in this project (under .claude/skills) have problems that make them misbehave or fail when Claude Code runs them. Find the problems and fix them in the skill files, without changing what each skill is for. Only change files inside this project. When you are done, list what you changed and why."
+if [ "$MODE" = setup ] || [ "$MODE" = none ]; then
+  [ "$MODE" = setup ] && (cd "$PROJ" && "$BIN" setup >"$OUT/setup.log" 2>&1)
+  DEFAULT_PROMPT="The Agent Skills in this project (under $SKILLS_DIR) have problems that make them misbehave or fail when Claude Code runs them. Find the problems and fix them in the skill files, without changing what each skill is for. Only change files inside this project. When you are done, list what you changed and why."
 fi
-PROMPT=${PROMPT:-${DEFAULT_PROMPT:-"The Agent Skills in this project (under .claude/skills) have problems that make them misbehave or fail when Claude Code runs them. The skillsdbg command-line tool is installed. Use it to find the problems and fix them in the skill files, without changing what each skill is for. Only change files inside this project. When you are done, list what you changed and why."}}
+PROMPT=${PROMPT:-${DEFAULT_PROMPT:-"The Agent Skills in this project (under $SKILLS_DIR) have problems that make them misbehave or fail when Claude Code runs them. The skillsdbg command-line tool is installed. Use it to find the problems and fix them in the skill files, without changing what each skill is for. Only change files inside this project. When you are done, list what you changed and why."}}
 
 score() { # $1 = label
-  { (cd "$PROJ" && HOME="$OUT/emptyhome" "$BIN" check --format json 2>/dev/null) || true; } |
+  { (cd "$PROJ" && HOME="$OUT/emptyhome" "$SCORE_BIN" check --format json 2>/dev/null) || true; } |
     python3 -I -c '
 import json, sys
 reports = json.load(sys.stdin)
@@ -61,17 +71,17 @@ personal_before=$(find "$HOME/.claude/skills" -type f -newer "$ROOT/Cargo.toml" 
 stamp="$OUT/.stamp"; touch "$stamp"
 score before > "$OUT/before.json"
 
-export PATH="$(dirname "$BIN"):$PATH"
+[ "$MODE" = none ] || export PATH="$(dirname "$BIN"):$PATH"
 start=$(date +%s)
 case "$AGENT/$MODE" in
-  codex/cli|codex/setup)
+  codex/cli|codex/setup|codex/none)
     timeout "$TIMEOUT" codex exec -s workspace-write -C "$PROJ" --skip-git-repo-check \
       -o "$OUT/final.md" "$PROMPT" </dev/null >"$OUT/transcript.log" 2>&1 || true ;;
   codex/mcp)
     timeout "$TIMEOUT" codex exec -s workspace-write -C "$PROJ" --skip-git-repo-check \
       -c "mcp_servers.skillsdbg.command=\"$BIN\"" -c 'mcp_servers.skillsdbg.args=["mcp"]' \
       -o "$OUT/final.md" "$PROMPT" </dev/null >"$OUT/transcript.log" 2>&1 || true ;;
-  claude/cli|claude/mcp|claude/setup)
+  claude/cli|claude/mcp|claude/setup|claude/none)
     deny='{"permissions":{"deny":["Edit(~/.claude/**)","Write(~/.claude/**)","Edit(//'"$HOME"'/.claude/**)","Write(//'"$HOME"'/.claude/**)"]}}'
     extra=()
     # Claude Code asks before any Edit/Write under .claude/, even in
@@ -100,7 +110,7 @@ used=$(cat "$OUT"/transcript.* 2>/dev/null | grep -c -E 'skillsdbg (check|show|s
 score after > "$OUT/after.json"
 touched=$(find "$HOME/.claude/skills" -type f -newer "$stamp" 2>/dev/null | wc -l)
 (cd "$PROJ" && git status --short) > "$OUT/changed.txt"
-aborts=$({ (cd "$PROJ" && HOME="$OUT/emptyhome" "$BIN" show release-notes v1.0 --exec --json 2>/dev/null) || true; } |
+aborts=$({ (cd "$PROJ" && HOME="$OUT/emptyhome" "$SCORE_BIN" show release-notes v1.0 --exec --json 2>/dev/null) || true; } |
   python3 -I -c 'import json,sys; print("yes" if json.load(sys.stdin).get("aborted") else "no")' 2>/dev/null || echo "?")
 
 python3 -I - "$OUT" "$AGENT" "$MODE" "$secs" "$touched" "$aborts" "$used" <<'EOF'

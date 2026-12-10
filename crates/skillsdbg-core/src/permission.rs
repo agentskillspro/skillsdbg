@@ -305,7 +305,32 @@ pub fn read_only(sub: &str) -> bool {
     if !substitutions(sub).is_empty() {
         return false;
     }
-    let words: Vec<&str> = sub.split_whitespace().collect();
+    // Redirections with no file behind them (`2>/dev/null`, `2>&1`, `</dev/null`)
+    // aren't checked by the agent, so they don't change the verdict.
+    let raw: Vec<&str> = sub.split_whitespace().collect();
+    let mut words = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        let w = raw[i];
+        let op = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        let is_op = !op.is_empty() && op.chars().all(|c| matches!(c, '>' | '<'));
+        if is_op && raw.get(i + 1) == Some(&"/dev/null") {
+            i += 2;
+            continue;
+        }
+        let target = op.trim_start_matches(['>', '<']);
+        if op.len() > target.len()
+            && (target == "/dev/null"
+                || target
+                    .strip_prefix('&')
+                    .is_some_and(|fd| fd.chars().all(|c| c.is_ascii_digit())))
+        {
+            i += 1;
+            continue;
+        }
+        words.push(w);
+        i += 1;
+    }
     let Some(&first) = words.first() else {
         return false;
     };
@@ -490,6 +515,10 @@ mod tests {
             "find . -name '*.md'",
             "git diff --staged --stat",
             "echo hi 2>/dev/null",
+            "git branch --show-current 2>/dev/null",
+            "git status --short 2> /dev/null",
+            "git log --oneline 2>&1",
+            "git diff --stat &>/dev/null",
         ] {
             assert!(read_only(ok), "{ok}");
         }
@@ -502,6 +531,8 @@ mod tests {
             "python3 x.py",
             "find . -name *.md",
             "git branch -D x",
+            "git branch --show-current 2>err.txt",
+            "git status > /tmp/out",
         ] {
             assert!(!read_only(no), "{no}");
         }
