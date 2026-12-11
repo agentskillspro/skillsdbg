@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # End-to-end test of the optional account commands against a LOCAL
-# AgentSkillsPro API (api-agentskillspro-com, branch skillsdbg-share) running
-# in dev mode, so magic sign-in links are printed to its log. Exercises the
-# real device-code login, whoami, share (with redaction), the public trace
+# AgentSkillsPro API (agentskillspro/api-agentskillspro-com, main) running in
+# dev mode, so magic sign-in links are printed to its log. Exercises the real
+# device-code login, whoami, share (with redaction), the public trace
 # endpoint, logout (key revocation) and the SKILLSDBG_API_KEY path.
 # Never point this at production.
 #
+# Start Postgres and the API (from a checkout of the API repo):
+#   docker run -d --rm --name asp-pg -e POSTGRES_USER=asp -e POSTGRES_PASSWORD=asp \
+#     -e POSTGRES_DB=asp -p 55440:5432 postgres:16-alpine
+#   ASP_ENV=dev ASP_DATABASE_URL=postgres://asp:asp@127.0.0.1:55440/asp \
+#     ASP_API_BIND=127.0.0.1:47920 ASP_API_PUBLIC_URL=http://127.0.0.1:47920 \
+#     ASP_CONSOLE_URL=http://console.local ASP_EMAIL_DRIVER=console \
+#     cargo run -p asp-api > /tmp/api.log 2>&1 &
+# then:
 #   SKILLSDBG_API_URL=http://127.0.0.1:47920 API_LOG=/tmp/api.log bash scripts/api-e2e.sh
 set -euo pipefail
 API=${SKILLSDBG_API_URL:-http://127.0.0.1:8080}

@@ -18,7 +18,7 @@ pub const DEFAULT_ENDPOINT: &str = "https://api.agentskillspro.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Credentials {
-    /// Session or API key (`cspk_…`).
+    /// Session or API key (`aspk_…`).
     #[serde(alias = "api_key")]
     pub token: String,
     #[serde(default = "default_endpoint")]
