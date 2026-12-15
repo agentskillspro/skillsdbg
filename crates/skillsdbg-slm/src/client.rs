@@ -27,6 +27,8 @@ pub struct AnalysisClient {
 impl AnalysisClient {
     /// Create a new analysis client.
     pub fn new(config: AnalysisConfig) -> AnalysisResult<Self> {
+        Self::validate_endpoint(&config)?;
+
         let http = Client::builder()
             .timeout(std::time::Duration::from_millis(config.timeout_ms))
             .build()
@@ -71,20 +73,32 @@ impl AnalysisClient {
         ))
     }
 
+    /// A custom HTTP provider has no default endpoint; it must be given one.
+    fn validate_endpoint(config: &AnalysisConfig) -> AnalysisResult<()> {
+        if config.provider == ProviderKind::CustomHttp && config.endpoint.is_none() {
+            return Err(Self::missing_custom_endpoint());
+        }
+        Ok(())
+    }
+
+    fn missing_custom_endpoint() -> AnalysisError {
+        AnalysisError::ConfigError(
+            "CustomHttp requires an explicit endpoint: set SKILLSDBG_ENDPOINT".to_string(),
+        )
+    }
+
     /// Get the endpoint URL for non-OpenAI providers.
-    fn endpoint(&self) -> String {
+    fn endpoint(&self) -> AnalysisResult<String> {
         if let Some(endpoint) = &self.config.endpoint {
-            return endpoint.clone();
+            return Ok(endpoint.clone());
         }
 
         match self.config.provider {
-            ProviderKind::OpenAI => "https://api.openai.com/v1/chat/completions".to_string(),
-            ProviderKind::Anthropic => "https://api.anthropic.com/v1/messages".to_string(),
-            ProviderKind::CustomHttp => {
-                panic!("CustomHttp requires explicit endpoint")
-            }
-            ProviderKind::Local => "http://localhost:11434/v1/chat/completions".to_string(),
-            ProviderKind::OllamaCloud => "https://ollama.com/v1/chat/completions".to_string(),
+            ProviderKind::OpenAI => Ok("https://api.openai.com/v1/chat/completions".to_string()),
+            ProviderKind::Anthropic => Ok("https://api.anthropic.com/v1/messages".to_string()),
+            ProviderKind::CustomHttp => Err(Self::missing_custom_endpoint()),
+            ProviderKind::Local => Ok("http://localhost:11434/v1/chat/completions".to_string()),
+            ProviderKind::OllamaCloud => Ok("https://ollama.com/v1/chat/completions".to_string()),
         }
     }
 
@@ -134,7 +148,7 @@ impl AnalysisClient {
     /// Complete using raw HTTP (for Anthropic, CustomHttp, Local).
     async fn complete_http(&self, prompt: &str) -> AnalysisResult<String> {
         let api_key = Self::resolve_api_key(&self.config)?;
-        let endpoint = self.endpoint();
+        let endpoint = self.endpoint()?;
 
         debug!("Making HTTP request to {}", endpoint);
 
@@ -392,5 +406,31 @@ impl AnalysisProvider for AnalysisClient {
 
         let parsed: LintResponse = self.parse_json_response(&response)?;
         Ok(parsed.diagnostics)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_http_without_endpoint_is_a_config_error() {
+        let config = AnalysisConfig {
+            provider: ProviderKind::CustomHttp,
+            endpoint: None,
+            ..Default::default()
+        };
+
+        let err = match AnalysisClient::new(config) {
+            Ok(_) => panic!("CustomHttp without an endpoint must not build a client"),
+            Err(err) => err,
+        };
+
+        assert!(
+            matches!(err, AnalysisError::ConfigError(_)),
+            "unexpected error: {err}"
+        );
+        let message = err.to_string();
+        assert!(message.contains("SKILLSDBG_ENDPOINT"), "message: {message}");
     }
 }
