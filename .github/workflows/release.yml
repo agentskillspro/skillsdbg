@@ -127,7 +127,7 @@ jobs:
           Compress-Archive -Path target/${{ matrix.target }}/release/skillsdbg.exe -DestinationPath dist/skillsdbg-${{ matrix.name }}.zip
           $hash = (Get-FileHash dist/skillsdbg-${{ matrix.name }}.zip -Algorithm SHA256).Hash.ToLower()
           "$hash  skillsdbg-${{ matrix.name }}.zip" | Out-File dist/skillsdbg-${{ matrix.name }}.zip.sha256 -Encoding ascii -NoNewline
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: skillsdbg-${{ matrix.name }}
           path: dist/*
@@ -255,7 +255,7 @@ jobs:
           v=$(unzip -p "$vsix" extension/package.json | jq -r .version)
           [ "$v" = "${VERSION%%-*}" ] || { echo "::error::.vsix version $v, expected ${VERSION%%-*}"; exit 1; }
           echo "$vsix: $(wc -l < "$RUNNER_TEMP/vsix-files") files, version $v"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: skillsdbg-vscode
           path: dist/*.vsix
@@ -283,7 +283,7 @@ jobs:
         env:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: node packages/npm/publish.mjs pack artifacts "$VERSION" npm-dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Not "skillsdbg-*": those are attached to the GitHub release.
           name: npm-packages
