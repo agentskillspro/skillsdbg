@@ -73,6 +73,12 @@ Every PR gets a maintainer review, and contributors are credited in the release 
 
 Please report security problems privately through the Security tab, "Report a vulnerability" (see [SECURITY.md](SECURITY.md)), not in a public issue.
 
+## Releasing
+
+1. Move the `[Unreleased]` entries in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading and set the same version on the workspace crates.
+2. Tag the commit on `main` as `vX.Y.Z` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. The release workflow runs CI, builds and tests every artifact, creates the GitHub release with that changelog section as its notes, then publishes. It stops before publishing if the section is missing.
+
 ## License
 
 Contributions are licensed under MIT, like the rest of the project.
