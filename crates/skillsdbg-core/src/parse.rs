@@ -631,6 +631,52 @@ fn fenced_ranges(body: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// Byte ranges of the body that are code: every fenced block (command
+/// blocks included) and every inline code span on a line outside them
+/// (inline commands included).
+pub(crate) fn code_ranges(body: &str) -> Vec<(usize, usize)> {
+    let blocks: Vec<(usize, usize)> = fences(body).iter().map(|f| (f.start, f.end)).collect();
+    let mut out = blocks.clone();
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        if !in_ranges(&blocks, offset) {
+            let b = line.as_bytes();
+            let mut i = 0;
+            while i < b.len() {
+                if b[i] != b'`' {
+                    i += 1;
+                    continue;
+                }
+                let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+                // The span closes at the next run of exactly `n` backticks.
+                let mut j = i + n;
+                let mut close = None;
+                while j < b.len() {
+                    if b[j] == b'`' {
+                        let m = b[j..].iter().take_while(|&&c| c == b'`').count();
+                        if m == n {
+                            close = Some(j + m);
+                            break;
+                        }
+                        j += m;
+                    } else {
+                        j += 1;
+                    }
+                }
+                match close {
+                    Some(end) => {
+                        out.push((offset + i, offset + end));
+                        i = end;
+                    }
+                    None => i += n,
+                }
+            }
+        }
+        offset += line.len();
+    }
+    out
+}
+
 fn in_ranges(ranges: &[(usize, usize)], at: usize) -> bool {
     ranges.iter().any(|&(s, e)| at >= s && at < e)
 }
