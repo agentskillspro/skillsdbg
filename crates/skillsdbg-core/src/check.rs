@@ -131,6 +131,7 @@ pub const CHECKS: &[(&str, Severity, &str)] = &[
     ("unused-argument-hint", Severity::Warning, "`argument-hint` is set but no placeholder takes the arguments, so they are appended at the end as `ARGUMENTS: …`."),
     ("dollar-number", Severity::Warning, "`$5` in prose (\"costs $5\") is an argument placeholder: with six or more arguments it's replaced. Write `\\$5`."),
     ("unknown-variable", Severity::Warning, "A `${CLAUDE_…}` variable the agent doesn't fill in; it stays as written."),
+    ("unrendered-template", Severity::Warning, "Text outside code that looks like a template token nothing filled in (`{{ name }}`, `{% … %}`, `${SOME_VAR}`, `{SOME_TOKEN}`, `{TOKEN: …}`); the agent reads it as written."),
     ("empty-body", Severity::Warning, "No instructions after the frontmatter."),
     ("long-body", Severity::Warning, "Over 500 lines or ~5000 tokens; every invocation pays for all of it."),
     ("broken-link", Severity::Error, "A link to a file that doesn't exist in the skill folder."),
@@ -655,6 +656,8 @@ fn body(skill: &Skill, out: &mut Vec<Diagnostic>) {
         }
     }
 
+    template_tokens(skill, out);
+
     // User input pasted into shell source.
     for c in &skill.commands {
         for s in skill
@@ -746,6 +749,118 @@ fn body(skill: &Skill, out: &mut Vec<Diagnostic>) {
                 .fix(add_allowed_tool(skill, &entry)),
             );
         }
+    }
+}
+
+/// Environment variables that read naturally in prose (`${HOME}/.config`):
+/// not reported as unrendered template tokens.
+const ENV_VARIABLES: &[&str] = &[
+    "HOME", "USER", "PWD", "PATH", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG", "EDITOR",
+];
+
+/// Template tokens a generator or install step was meant to fill in but
+/// didn't: `{{ name }}`, `{% if x %}`, `${SOME_VAR}`, `{SOME_TOKEN}` and
+/// `{TOKEN: …}`. Code (fenced blocks, inline code, commands) is skipped,
+/// since skills that teach a template syntax show it there, and so are the
+/// placeholders the agent fills in itself.
+fn template_tokens(skill: &Skill, out: &mut Vec<Diagnostic>) {
+    let body = skill.body.as_str();
+    let code = crate::parse::code_ranges(body);
+    let inside =
+        |at: usize, ranges: &[(usize, usize)]| ranges.iter().any(|&(s, e)| at >= s && at < e);
+    let substituted: Vec<(usize, usize)> = skill
+        .substitutions
+        .iter()
+        .map(|s| (s.start, s.end))
+        .collect();
+    let is_ident = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_';
+    let b = body.as_bytes();
+    // A skill that explains its own `{SLOT}`s ("{MAX_ROUNDS} is the round
+    // limit") asks the agent to fill them in: bare `{SLOT}`s are left alone.
+    let defines_slots = body.match_indices('{').any(|(at, _)| {
+        let r = &body[at + 1..];
+        let n = r.bytes().take_while(|&c| is_ident(c)).count();
+        n > 0
+            && r.as_bytes()[0].is_ascii_uppercase()
+            && r[n..].strip_prefix('}').is_some_and(|after| {
+                [":", " is ", " is,", " are ", " = "]
+                    .iter()
+                    .any(|p| after.starts_with(p))
+            })
+    });
+    let mut i = 0;
+    while i < b.len() {
+        if !matches!(b[i], b'{' | b'$') || inside(i, &code) || inside(i, &substituted) {
+            i += 1;
+            continue;
+        }
+        let line_end = body[i..].find('\n').map_or(b.len(), |n| i + n);
+        let rest = &body[i..line_end];
+        let escaped = i > 0 && b[i - 1] == b'\\';
+        let mut found: Option<usize> = None;
+        if escaped {
+            // `\{` and `\$` are written to be literal.
+        } else if let Some(r) = rest.strip_prefix("{{") {
+            // {{ name }}: a short, non-empty expression closed on the same line.
+            if let Some(n) = r.find("}}") {
+                let inner = r[..n].trim();
+                if !inner.is_empty() && n <= 80 && !inner.contains(['{', '}']) {
+                    found = Some(n + 4);
+                }
+            }
+        } else if let Some(r) = rest.strip_prefix("{%") {
+            if let Some(n) = r.find("%}") {
+                if !r[..n].trim().is_empty() && n <= 80 {
+                    found = Some(n + 4);
+                }
+            }
+        } else if let Some(r) = rest.strip_prefix("${") {
+            // ${SOME_VAR}: upper-case names only; `${CLAUDE_…}` is the
+            // unknown-variable check's, and a few shell variables read fine.
+            let n = r.bytes().take_while(|&c| is_ident(c)).count();
+            let name = &r[..n];
+            if n > 0
+                && b[i + 2].is_ascii_uppercase()
+                && r[n..].starts_with('}')
+                && !name.starts_with("CLAUDE_")
+                && !ENV_VARIABLES.contains(&name)
+            {
+                found = Some(n + 3);
+            }
+        } else if let Some(r) = rest.strip_prefix('{') {
+            // {SOME_TOKEN} (needs an underscore, so `{N}` and `{DATE}` in
+            // prose pass) or {TOKEN: …}.
+            let n = r.bytes().take_while(|&c| is_ident(c)).count();
+            let name = &r[..n];
+            let after_brace = i == 0 || !matches!(b[i - 1], b'$' | b'{');
+            if after_brace && n >= 3 && r.as_bytes()[0].is_ascii_uppercase() {
+                if r[n..].starts_with('}')
+                    && name.contains('_')
+                    && !name.ends_with('_')
+                    && !defines_slots
+                {
+                    found = Some(n + 2);
+                } else if r[n..].starts_with(':') {
+                    found = Some(r.find('}').map_or(n + 2, |c| c + 2));
+                }
+            }
+        }
+        let Some(len) = found else {
+            i += 1;
+            continue;
+        };
+        let end = i + len;
+        let text = clip(&body[i..end], 60);
+        out.push(
+            Diagnostic::new(
+                "unrendered-template",
+                Severity::Warning,
+                skill.body_span(i, end),
+                format!("`{text}` looks like a template token that was never filled in; the agent reads it as written"),
+            )
+            .help("Render the template before the skill is installed, or replace the token with the real text. To show it as syntax, put it in backticks"),
+        );
+        i = end;
     }
 }
 
@@ -1533,6 +1648,80 @@ mod tests {
             None,
         );
         assert_eq!(c, vec!["unused-arguments"]);
+    }
+
+    #[test]
+    fn unrendered_template_tokens() {
+        let fm = "---\nname: a\ndescription: d\n---\n";
+        let found = |body: &str| -> Vec<String> {
+            let src = format!("{fm}{body}");
+            let skill = parse(&src);
+            check(&skill, None)
+                .into_iter()
+                .filter(|d| d.code == "unrendered-template")
+                .map(|d| {
+                    assert_eq!(d.severity, Severity::Warning);
+                    assert_eq!(d.span.line, d.span.end_line);
+                    let line = skill.line_text(d.span.line);
+                    line.chars()
+                        .skip(d.span.col as usize)
+                        .take((d.span.end_col - d.span.col) as usize)
+                        .collect()
+                })
+                .collect()
+        };
+        assert_eq!(
+            found("Context:\n{INJECTED_AT_LOAD: the repo summary}\nThen go.\n"),
+            vec!["{INJECTED_AT_LOAD: the repo summary}"]
+        );
+        assert_eq!(
+            found("Hello {{ user_name }}, use {{repo}}.\n"),
+            vec!["{{ user_name }}", "{{repo}}"]
+        );
+        assert_eq!(
+            found("{% if prod %}Deploy.{% endif %}\n"),
+            vec!["{% if prod %}", "{% endif %}"]
+        );
+        assert_eq!(
+            found("Read ${API_BASE_URL}/docs and {PROJECT_NAME}.\n"),
+            vec!["${API_BASE_URL}", "{PROJECT_NAME}"]
+        );
+        assert_eq!(found("Note {TODO: fill in\n"), vec!["{TODO:"]);
+
+        // Code, host variables, the agent's own placeholders and ordinary
+        // prose are left alone.
+        let clean = [
+            "Write `{{ name }}` in the template.\n",
+            "Use ``{{ a }} and `b` ``.\n",
+            "```jinja\n{{ name }}\n{INJECTED_AT_LOAD: x}\n${API_KEY}\n```\n",
+            "~~~\n{% for x in y %}\n~~~\n",
+            "Run !`echo ${API_KEY}`.\n",
+            "```!\necho ${API_KEY}\n```\n",
+            "Run ${CLAUDE_PLUGIN_ROOT}/bin/x and ${CLAUDE_SKILL_DIR}/y.\n",
+            "Save to ${HOME}/.config.\n",
+            "Use {N} items, a {DATE} stamp, {x} and {ab_c}.\n",
+            "JSON looks like {\"KEY\": 1}; regex a{2,3}; set {A, B}.\n",
+            "Literal \\{{ x }} and \\${API_KEY}.\n",
+            "Fix issue $ARGUMENTS and ${0}.\n",
+        ];
+        for body in clean {
+            assert!(found(body).is_empty(), "{body:?}: {:?}", found(body));
+        }
+        // Slots the skill tells the agent to fill in.
+        assert!(found(
+            "Send the brief with {MAX_ROUNDS} filled in.\n\n{MAX_ROUNDS} is the round limit.\n"
+        )
+        .is_empty());
+        assert_eq!(
+            found("Send {MAX_ROUNDS} and {{ x }}.\n\n{CAP} is the cap.\n"),
+            vec!["{{ x }}"]
+        );
+        // A declared argument written as ${name} is a placeholder.
+        let c = codes(
+            "---\nname: a\ndescription: d\narguments: [ENV_NAME]\n---\nDeploy ${ENV_NAME}.\n",
+            None,
+        );
+        assert!(!c.contains(&"unrendered-template"), "{c:?}");
     }
 
     #[test]

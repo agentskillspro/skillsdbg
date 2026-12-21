@@ -159,6 +159,7 @@ at runtime:
 | `argument-hint` but no `$ARGUMENTS` | The input is appended at the very end | `unused-argument-hint` |
 | `Plans start at $5` | With six or more arguments, `$5` becomes the sixth | `dollar-number` |
 | `argument-hint: [env] [region]` | Not valid YAML; strict agents drop the frontmatter | `unquoted-brackets` |
+| `Deploy to {{ env }}` left by a generator | The agent reads the token as written | `unrendered-template` |
 
 Every check: [skillsdbg.agentskillspro.com/docs/checks](https://skillsdbg.agentskillspro.com/docs/checks/),
 or `skillsdbg check --explain <code>`.

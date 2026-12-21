@@ -22,7 +22,7 @@ Tracking changes since 0.1.0.
   - Arguments: shell-style splitting; `$ARGUMENTS`, `$N`, `$ARGUMENTS[N]` (a missing one stays literal) and named arguments (empty when missing); `\$` escapes; `${CLAUDE_*}` expanded inside inserted arguments; the `ARGUMENTS:` fallback when no placeholder received one.
   - Injected commands (`` !`cmd` `` and ```` ```! ````): a permission check that never prompts (`allowed-tools`, settings rules, the read-only set; aborts outside auto mode); bash with stderr merged; the documented exit-1 carve-out; a 2-minute timeout that kills the whole process tree; output capped at 1 MiB; abort on first failure.
   - Spans are exact (UTF-16) for editors.
-- 33 checks, each with a stable code, a span and, where the change is mechanical, a typed fix. The checks follow Claude Code's severities; findings that only matter to other agents are notes.
+- 34 checks, each with a stable code, a span and, where the change is mechanical, a typed fix. The checks follow Claude Code's severities; findings that only matter to other agents are notes.
 - The `skillsdbg.trace/v1` JSON format, with a generated JSON Schema (`docs/skillsdbg.trace.v1.schema.json`). Per-command `aborts` and UTF-16 output ranges. Redaction covers every string in the payload.
 - `skillsdbg` with no arguments: every project and personal skill, its context cost before and when it runs, its top problem, and the next commands to run.
 - `skillsdbg show`, `step` (phase-by-phase, pausing before each command), `run`, `check` (text, JSON, GitHub annotations; `--strict`, `--explain`) and `new`. `--auto-mode` simulates auto mode's permission behaviour. `run` honours `SKILLSDBG_PROVIDER` (`local` for Ollama, `openai`, `anthropic`, `custom`).
@@ -31,6 +31,7 @@ Tracking changes since 0.1.0.
 - The read-only command set ignores redirections with no file behind them (`2>/dev/null`, `2>&1`), as the agent does, so `git branch --show-current 2>/dev/null || echo …` (the suggested fallback) is no longer reported as not pre-approved.
 - A GitHub Action (`uses: agentskillspro/skillsdbg@v0`): installs the release binary (or builds from source), annotates the pull request and writes the report to the job summary. Releases move the `v0` tag.
 - Skills in `.agents/skills` (project, ancestors and `~/.agents/skills`) are discovered and checked.
+- `check` reports `unrendered-template` (warning): template tokens a generator or install step left unfilled, such as `{{ name }}`, `{% if … %}`, `${SOME_VAR}`, `{SOME_TOKEN}` or `{INJECTED_AT_LOAD: …}`. Code blocks, inline code, `${CLAUDE_*}` variables, argument placeholders and `{SLOT}`s the skill itself explains are not reported.
 - Optional AgentSkillsPro account: `login` (device flow; reuses a pruf or serum login), `logout` (revokes the key it created), `whoami`, and `share`, which uploads one masked run and returns a link valid for 90 days. `share --dry-run` prints exactly what would be uploaded; `share --trace run.json` shares a saved run as-is. Tokens are only sent to the API they were issued by, over HTTPS (or to localhost).
 - `install.sh`, the npm wrapper with per-platform binaries, release workflow, `examples/demo` with five realistically broken skills, `skill/skillsdbg` (a skill that teaches agents to use skillsdbg), and `scripts/api-e2e.sh` (an end-to-end test of the account commands against a local API).
 
