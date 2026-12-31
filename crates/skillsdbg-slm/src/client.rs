@@ -2,7 +2,7 @@
 
 use async_openai::{
     config::OpenAIConfig,
-    types::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs},
+    types::chat::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs},
     Client as OpenAIClientLib,
 };
 use async_trait::async_trait;
