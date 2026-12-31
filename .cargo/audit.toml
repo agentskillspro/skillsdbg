@@ -1,0 +1,6 @@
+[advisories]
+# RUSTSEC-2026-0733: eventsource-stream panics when an SSE stream starts with a
+# UTF-8 BOM. It comes in through async-openai, and no fixed release exists.
+# skillsdbg only makes non-streaming chat completion requests, so the SSE
+# parser is never reached. Drop this once a fixed version is available.
+ignore = ["RUSTSEC-2026-0733"]
