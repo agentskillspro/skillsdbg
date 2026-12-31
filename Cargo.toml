@@ -60,7 +60,7 @@ clap = { version = "4.0", features = ["derive"] }
 # CLI output and discovery
 anstream = "0.6"
 ignore = "0.4"
-dirs = "6"
+dirs = "7"
 terminal_size = "0.4"
 
 # Testing
